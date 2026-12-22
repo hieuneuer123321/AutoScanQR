@@ -24,7 +24,7 @@ namespace WFAAutoScanData
         // =========================================================================================
         // CỜ CẤU HÌNH CHẾ ĐỘ NÚT BẮT ĐẦU:
         // - true  : HIỆN nút "Bắt đầu" (btnStart) và BẮT BUỘC người dùng nhấn nút mới bắt đầu quét.
-        // - false : ẨN nút "Bắt đầu", ứng dụng TỰ ĐỘNG CHẠY pipeline quét ngay khi mở Form.
+        // - false : ẨN nút "Bắt đầu", ứng dụng TỰ ĐỘNG CHẠY ngay khi mở Form mà không khóa cổng COM.
         // =========================================================================================
         private bool _requireManualStart = false;
 
@@ -36,7 +36,7 @@ namespace WFAAutoScanData
         private bool _isStoppedByError = false;   // true = Đang bị tạm dừng do tem lỗi hoặc trùng mã
         private int _stt = 0;                     // Số thứ tự tăng dần của danh sách tem trên lưới
 
-        // Cờ chặn sự kiện CheckChanged chạy lặp khi đang nạp cấu hình từ Registry
+        // Biến tự dộng khởi động app cùng Win
         private bool _suppressAutoStartEvent;
 
         // Tên máy in nhãn Zebra mặc định trong hệ thống Windows (Control Panel -> Devices and Printers)
@@ -132,11 +132,15 @@ namespace WFAAutoScanData
             btnClearList.Click += (_, __) => ClearList();
             btnRefreshCom.Click += (_, __) => LoadComPorts();
 
+            // Cho phép người dùng chuyển cổng COM linh hoạt khi đang chạy
+            cboComPort.SelectedIndexChanged += CboComPort_SelectedIndexChanged;
+
             btnResume.Enabled = false;
 
             // Khởi tạo link bản quyền ở chân Form và nạp danh sách cổng COM
             InitLicenseFooterLabel();
             LoadComPorts();
+
             _timeoutTimer.Stop();
 
             // Nạp các tùy chọn cấu hình giao diện từ File / Registry
@@ -163,7 +167,7 @@ namespace WFAAutoScanData
         {
             if (btnStart == null) return;
 
-            // Nếu cờ bật: Hiện nút và chỉ cho phép bấm khi chưa bắt đầu
+            // Nếu cờ manual start bật: Hiện nút và chỉ cho phép bấm khi chưa bắt đầu
             btnStart.Visible = _requireManualStart;
             btnStart.Enabled = _requireManualStart && !_isStarted;
         }
@@ -190,6 +194,28 @@ namespace WFAAutoScanData
 
             _autoStarted = true;
             StartScanning();
+        }
+
+        /// <summary>
+        /// Tự động ngắt kết nối cổng COM cũ và kết nối tới cổng COM mới khi người dùng thay đổi trên giao diện.
+        /// </summary>
+        private void CboComPort_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            if (!_isStarted || _isStoppedByError) return;
+
+            string newPort = GetSelectedComPort();
+            if (string.IsNullOrWhiteSpace(newPort)) return;
+
+            try
+            {
+                // Khởi động lại máy quét với cổng COM mới vừa chọn
+                _comScanner.Start(newPort, DefaultScannerBaudRate);
+                SetRunningStatus($"ĐANG CHẠY ({newPort}) — Chờ mã từ máy quét...");
+            }
+            catch (Exception ex)
+            {
+                SetRunningStatus($"LỖI MỞ CỔNG ({newPort}): {ex.Message} — Bạn vẫn có thể quét phím hoặc nhập ô test...");
+            }
         }
 
         /// <summary>
@@ -304,6 +330,7 @@ namespace WFAAutoScanData
             _showScanTimeColumn = chkShowScanTime.Checked;
             _uiPrefs.ShowScanTime = _showScanTimeColumn;
             PersistUiPrefs("Scan");
+
             SetupGridColumns();
             dgvScanned.Refresh();
         }
@@ -385,6 +412,7 @@ namespace WFAAutoScanData
                 _suppressAutoStartEvent = true;
                 chkAutoStart.Checked = !enable;
                 _suppressAutoStartEvent = false;
+
                 MessageBox.Show(this, $"Không cập nhật được tự khởi động: {error}", "Lỗi",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
@@ -696,7 +724,7 @@ namespace WFAAutoScanData
 
         #region 5. Giải Mã Chuỗi Thời Gian & Phân Tích Mã Tem
 
-        // Bảng đối chiếu mã hóa Ngày/Tháng dạng 1 ký tự theo chuẩn tem sản xuất (1-9, A-Z)
+        // Bảng đối chiếu ngày/tháng mã hoá thành 1 ký tự theo quy định tem nhà máy (1-9, A-Z)
         private static readonly Dictionary<char, int> QrDateMonthMap = new Dictionary<char, int>
         {
             { '1', 1 }, { '2', 2 }, { '3', 3 }, { '4', 4 }, { '5', 5 },
@@ -710,7 +738,7 @@ namespace WFAAutoScanData
 
         /// <summary>
         /// Quy đổi 1 cụm chuỗi thời gian thô thành định dạng chuẩn yyyy-MM-dd HH:mm:ss.
-        /// Hỗ trợ định dạng 14 ký tự số thuần (yyyyMMddHHmmss) hoặc 12 ký tự nén (YYYY + MonthChar + DayChar + HHmmss).
+        /// Hỗ trợ định dạng 14 ký tự số thuần (yyyyMMddHHmmss) hoặc 12 ký tự nén.
         /// </summary>
         private string DecodeSingleTimePart(string rawPart)
         {
@@ -740,7 +768,7 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Tách các mốc thời gian từ mã tem sau dấu gạch chéo đầu tiên (lấy tối đa 2 mốc: StartTime và EndTime).
+        /// Tách các mốc thời gian từ mã tem sau dấu gạch chéo đầu tiên (lấy tối đa 2 mốc).
         /// </summary>
         private (string RawKey, string NormalizedKey) ExtractTimeKeys(string trimmedCode)
         {
@@ -787,7 +815,7 @@ namespace WFAAutoScanData
         /// <summary>
         /// Kiểm tra tính hợp lệ của cấu trúc tem sản xuất:
         /// - Chuẩn 1: Có đúng 3 dấu gạch chéo '/', tổng độ dài >= 50 ký tự.
-        /// - Chuẩn 2: Có đúng 7 dấu gạch chéo '/', tổng độ dài >= 100 ký tự và không chứa từ khóa NG/FAIL/ERR/BAD.
+        /// - Chuẩn 2: Có đúng 7 dấu gạch chéo '/', tổng độ dài >= 100 ký tự và không chứa từ khóa lỗi.
         /// </summary>
         private bool IsInvalidLabel(string code)
         {
@@ -846,8 +874,9 @@ namespace WFAAutoScanData
             _isStoppedByError = false;
             _buffer.Clear();
 
-            cboComPort.Enabled = false;
-            btnRefreshCom.Enabled = false;
+            // GIỮ NGUYÊN trạng thái cho phép đổi cổng COM và Tải lại COM khi đang quét
+            cboComPort.Enabled = true;
+            btnRefreshCom.Enabled = true;
             btnResume.Enabled = false;
 
             ApplyStartButtonState();
@@ -1096,6 +1125,7 @@ namespace WFAAutoScanData
         {
             StopErrorVisualAndSoundAlert();
             _comScanner.Stop();
+
             LoadPrinters();
             LoadComPorts();
 
@@ -1107,6 +1137,7 @@ namespace WFAAutoScanData
             _scannedByCode.Clear();
             _stt = 0;
 
+            // Giữ nguyên cho phép mở/tải cổng COM
             cboComPort.Enabled = true;
             btnRefreshCom.Enabled = true;
             btnResume.Enabled = false;
@@ -1582,7 +1613,9 @@ namespace WFAAutoScanData
 
         #endregion
 
-       
+        private void MainForm_Load(object sender, EventArgs e)
+        {
+        }
     }
 
     /// <summary>

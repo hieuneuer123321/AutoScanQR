@@ -7,7 +7,7 @@
       "RelativeMoniker": "D:0:0:{80F1407D-EBE3-4AEE-821A-D62A15AE5842}|WFAAutoScanData\\WFAAutoScanData.csproj|solutionrelative:wfaautoscandata\\mainform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
     {
-      "AbsoluteMoniker": "D:0:0:{80F1407D-EBE3-4AEE-821A-D62A15AE5842}|WFAAutoScanData\\WFAAutoScanData.csproj|e:\\winform\\wfaautoscandata\\wfaautoscandata\\mainform.designer.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "AbsoluteMoniker": "D:0:0:{80F1407D-EBE3-4AEE-821A-D62A15AE5842}|WFAAutoScanData\\WFAAutoScanData.csproj|E:\\WinForm\\WFAAutoScanData\\wfaautoscandata\\mainform.designer.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
       "RelativeMoniker": "D:0:0:{80F1407D-EBE3-4AEE-821A-D62A15AE5842}|WFAAutoScanData\\WFAAutoScanData.csproj|solutionrelative:wfaautoscandata\\mainform.designer.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
     {
@@ -48,8 +48,7 @@
               "RelativeToolTip": "WFAAutoScanData\\MainForm.Designer.cs",
               "ViewState": "AgIAABABAAAAAAAAAAAawCEBAAAgAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-12-22T09:47:04.581Z",
-              "EditorCaption": ""
+              "WhenOpened": "2026-12-22T09:47:04.581Z"
             },
             {
               "$type": "Document",
@@ -71,7 +70,7 @@
               "RelativeDocumentMoniker": "WFAAutoScanData\\MainForm.cs",
               "ToolTip": "E:\\WinForm\\WFAAutoScanData\\WFAAutoScanData\\MainForm.cs",
               "RelativeToolTip": "WFAAutoScanData\\MainForm.cs",
-              "ViewState": "AgIAACoGAAAAAAAAAAAQwDAGAAAHAAAAAAAAAA==",
+              "ViewState": "AgIAAEoGAAAAAAAAAAA5wF8GAAAAAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
               "WhenOpened": "2026-12-21T02:00:11.004Z",
               "EditorCaption": ""
@@ -85,8 +84,7 @@
               "ToolTip": "E:\\WinForm\\WFAAutoScanData\\WFAAutoScanData\\MainForm.cs [Design]",
               "RelativeToolTip": "WFAAutoScanData\\MainForm.cs [Design]",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-12-02T07:14:47.808Z",
-              "EditorCaption": " [Design]"
+              "WhenOpened": "2026-12-02T07:14:47.808Z"
             }
           ]
         },
