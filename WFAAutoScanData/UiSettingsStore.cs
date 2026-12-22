@@ -8,6 +8,8 @@ namespace WFPAutoScanData // đổi đúng namespace của MainForm
     {
         public bool ShowScanTime { get; set; } = false;
         public bool ShowDelaySetting { get; set; } = true;
+        // Thời gian delay giữa 2 tem (giây), mặc định 15s nếu file chưa có khóa này
+        public int DelaySeconds { get; set; } = 15;
     }
 
     internal static class UiSettingsStore
@@ -42,6 +44,12 @@ namespace WFPAutoScanData // đổi đúng namespace của MainForm
                         if (bool.TryParse(val, out bool showDelay))
                             prefs.ShowDelaySetting = showDelay;
                     }
+                    else if (line.StartsWith("DelaySeconds=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string val = line.Substring("DelaySeconds=".Length).Trim();
+                        if (int.TryParse(val, out int seconds) && seconds >= 0)
+                            prefs.DelaySeconds = seconds;
+                    }
                 }
 
                 return prefs;
@@ -59,9 +67,11 @@ namespace WFPAutoScanData // đổi đúng namespace của MainForm
             {
                 var safePrefs = prefs ?? new UiPreferences();
                 string content =
-                    $"ShowScanTime={(safePrefs.ShowScanTime ? "true" : "false")}" +
-                    Environment.NewLine +
-                    $"ShowDelaySetting={(safePrefs.ShowDelaySetting ? "true" : "false")}";
+                        $"ShowScanTime={(safePrefs.ShowScanTime ? "true" : "false")}" +
+                        Environment.NewLine +
+                        $"ShowDelaySetting={(safePrefs.ShowDelaySetting ? "true" : "false")}" +
+                        Environment.NewLine +
+                        $"DelaySeconds={Math.Max(0, safePrefs.DelaySeconds)}";
 
                 File.WriteAllText(FilePath, content);
             }

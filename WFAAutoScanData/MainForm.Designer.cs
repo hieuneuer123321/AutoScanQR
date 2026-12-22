@@ -201,7 +201,7 @@ namespace WFAAutoScanData
             this.numTimeoutSec.Size = new System.Drawing.Size(68, 20);
             this.numTimeoutSec.TabIndex = 8;
             this.numTimeoutSec.Value = new decimal(new int[] {
-            15,
+            43000,
             0,
             0,
             0});

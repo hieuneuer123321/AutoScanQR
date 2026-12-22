@@ -71,6 +71,8 @@ namespace WFAAutoScanData
         private bool _showDelaySetting = true;
         // Cờ chặn sự kiện CheckedChanged chạy lặp khi đang đồng bộ trạng thái từ file/Registry
         private bool _suppressDelayEvent;
+        // Chặn ValueChanged chạy lặp khi đang nạp giá trị từ ui_settings.ini
+        private bool _suppressDelaySecondsEvent;
         #endregion
 
         #region 2. Khởi Tạo Form & Sự Kiện Giao Diện
@@ -132,11 +134,45 @@ namespace WFAAutoScanData
             InitShowScanTimeOption();
             // Nạp sự kiện ẩn hiện thời gian delay
             InitDelayVisibilityOption();
+            // Nạp lưu thời gian delay vào file Ui
+            InitDelaySecondsOption();
             // Đưa giao diện về trạng thái sẵn sàng
             SetWaitingStartStatus("CHỜ BẮT ĐẦU — Chọn cổng COM / máy in / số giây rồi bấm 'Bắt đầu'...");
 
             // Kiểm tra trạng thái bản quyền (nếu chưa có hoặc hết hạn sẽ hiện hộp thoại kích hoạt)
             RefreshLicenseState(promptIfInvalid: true);
+        }
+        /// <summary>
+        /// Nạp số giây delay từ _uiPrefs vào numTimeoutSec và gắn sự kiện tự lưu khi đổi số.
+        /// </summary>
+        private void InitDelaySecondsOption()
+        {
+            if (numTimeoutSec == null) return;
+
+            // Tránh văng lỗi nếu file lưu số lớn (ví dụ 43000) mà Designer đang để Maximum = 100
+            if (numTimeoutSec.Maximum < _uiPrefs.DelaySeconds)
+                numTimeoutSec.Maximum = Math.Max(numTimeoutSec.Maximum, 100000);
+
+            decimal clamped = Math.Min(
+                numTimeoutSec.Maximum,
+                Math.Max(numTimeoutSec.Minimum, _uiPrefs.DelaySeconds));
+
+            _suppressDelaySecondsEvent = true;
+            numTimeoutSec.Value = clamped;
+            _suppressDelaySecondsEvent = false;
+
+            numTimeoutSec.ValueChanged -= numTimeoutSec_ValueChanged;
+            numTimeoutSec.ValueChanged += numTimeoutSec_ValueChanged;
+        }
+        /// <summary>
+        /// Lưu số giây delay xuống ui_settings.ini mỗi khi người dùng thay đổi trên NumericUpDown.
+        /// </summary>
+        private void numTimeoutSec_ValueChanged(object sender, EventArgs e)
+        {
+            if (_suppressDelaySecondsEvent || numTimeoutSec == null) return;
+
+            _uiPrefs.DelaySeconds = (int)numTimeoutSec.Value;
+            UiSettingsStore.Save(_uiPrefs, out _);
         }
         /// <summary>
         /// Đọc cấu hình cột thời gian quét từ ui_settings.ini và đồng bộ vào chkShowScanTime.
@@ -763,7 +799,7 @@ namespace WFAAutoScanData
 
                 if (isFullMatch || isSameRawTime || isSameNormTime)
                 {
-                    SetRunningStatus($"Quét lại lần 2 ({codeKey}) — bỏ qua không thêm dòng / không dừng");
+                    SetDuplicateStatus($"Quét lại lần 2 ({codeKey}) — bỏ qua không thêm dòng / không dừng");
                     ResetTimer();
                     return;
                 }
@@ -968,7 +1004,13 @@ namespace WFAAutoScanData
             lblStatus.ForeColor = Color.White;
             lblStatus.Text = message;
         }
-
+        private void SetDuplicateStatus(string message)
+        {
+            SetControlsColor(this, Color.Black);
+            lblStatus.BackColor = Color.Yellow;
+            lblStatus.ForeColor = Color.Black;
+            lblStatus.Text = message;
+        }
         /// <summary>
         /// Đặt lại toàn bộ danh sách, bộ nhớ đệm và giao diện về trạng thái ban đầu
         /// </summary>
