@@ -20,23 +20,39 @@ namespace WFAAutoScanData
     public partial class MainForm : Form
     {
         #region 1. Khai Báo Biến & Cấu Hình Phần Cứng
-        // Biến tự dộng khởi động app cùng Win
+
+        // =========================================================================================
+        // CỜ CẤU HÌNH CHẾ ĐỘ NÚT BẮT ĐẦU:
+        // - true  : HIỆN nút "Bắt đầu" (btnStart) và BẮT BUỘC người dùng nhấn nút mới bắt đầu quét.
+        // - false : ẨN nút "Bắt đầu", ứng dụng TỰ ĐỘNG CHẠY pipeline quét ngay khi mở Form.
+        // =========================================================================================
+        private bool _requireManualStart = false;
+
+        // Cờ đánh dấu đã tự động chạy lần đầu khi Form hiển thị xong (tránh kích hoạt lặp lại)
+        private bool _autoStarted = false;
+
+        // Cờ quản lý trạng thái vận hành của ứng dụng
+        private bool _isStarted = false;          // true = Hệ thống đang chạy nhận mã; false = Đang dừng/chờ
+        private bool _isStoppedByError = false;   // true = Đang bị tạm dừng do tem lỗi hoặc trùng mã
+        private int _stt = 0;                     // Số thứ tự tăng dần của danh sách tem trên lưới
+
+        // Cờ chặn sự kiện CheckChanged chạy lặp khi đang nạp cấu hình từ Registry
         private bool _suppressAutoStartEvent;
-        // Tên máy in Zebra mặc định trong hệ thống Windows (Control Panel -> Devices and Printers)
+
+        // Tên máy in nhãn Zebra mặc định trong hệ thống Windows (Control Panel -> Devices and Printers)
         private string _zebraPrinterName = "Zebra ZT411CNPriter";
 
-        // Cổng COM mặc định và tốc độ BaudRate kết nối đầu đọc mã vạch Honeywell (chế độ Virtual COM)
+        // Cấu hình kết nối mặc định cho đầu đọc mã vạch Honeywell (chế độ Virtual COM)
         private const string DefaultScannerComPort = "COM3";
         private const int DefaultScannerBaudRate = 9600;
 
-        // Đối tượng quản lý kết nối và nhận dữ liệu từ máy quét qua cổng SerialPort
+        // Đối tượng điều khiển kết nối và nhận dữ liệu từ đầu đọc Honeywell qua SerialPort
         private readonly HoneywellComScanner _comScanner = new HoneywellComScanner();
 
         // Bảng băm lưu vết các mã tem đã quét: Key = Mã định danh (CodeKey), Value = Bản ghi chi tiết
-        // Dùng StringComparer.OrdinalIgnoreCase để không phân biệt chữ hoa/thường
         private readonly Dictionary<string, ScanRecord> _scannedByCode = new Dictionary<string, ScanRecord>(StringComparer.OrdinalIgnoreCase);
 
-        // Danh sách các từ khóa đánh dấu tem phế phẩm / tem lỗi cần dừng máy
+        // Danh sách các từ khóa đánh dấu tem phế phẩm / tem lỗi cần dừng máy khẩn cấp
         private readonly string[] _errorMarkers = { "ERR", "ERROR", "NG", "FAIL", "BAD" };
 
         // Danh sách dữ liệu hiển thị trên DataGridView, tự động đồng bộ khi thêm/xóa dòng
@@ -45,34 +61,29 @@ namespace WFAAutoScanData
         // Bộ đệm tích lũy ký tự khi máy quét hoạt động ở chế độ giả lập bàn phím (Keyboard Wedge / HID)
         private readonly StringBuilder _buffer = new StringBuilder();
 
-        // Timer giám sát thời gian chờ (Timeout): Quá thời gian không có tem mới -> Báo động dừng máy
+        // Timer giám sát thời gian chờ (Timeout): Quá số giây không thấy tem -> Báo động dừng máy
         private readonly Timer _timeoutTimer = new Timer();
 
-        // Timer chớp nháy màn hình cảnh báo khi phát hiện lỗi hoặc trùng tem
+        // Timer chớp nháy màn hình giao diện khi phát hiện lỗi hoặc trùng tem
         private readonly Timer _alertBlinkTimer = new Timer();
 
-        // Cờ quản lý trạng thái chớp nháy và đổi màu nền giao diện
+        // Cờ và biến lưu trạng thái màu sắc phục vụ hiệu ứng chớp nháy cảnh báo
         private bool _isAlertBlinking = false;
         private bool _blinkToggle = false;
         private Color _originalBackColor;
         private Color _originalGridBackColor;
         private int _alertBeepCounter = 0;
 
-        // Cờ quản lý trạng thái vận hành của ứng dụng
-        private bool _isStarted = false;          // Đã bấm nút "Bắt đầu" chưa
-        private bool _isStoppedByError = false;   // Có đang bị tạm dừng do lỗi/trùng tem không
-        private int _stt = 0;                     // Số thứ tự tăng dần của danh sách tem
-
-        // Ẩn tạm cột thời gian
+        // Cấu hình giao diện người dùng (nạp/lưu từ ui_settings.ini)
         private UiPreferences _uiPrefs = new UiPreferences();
         private bool _showScanTimeColumn;
         private bool _suppressShowScanTimeEvent;
-        // 2. Cụm thời gian delay phía dưới (Label + NumericUpDown + nút ẩn/hiện)
+
+        // Cấu hình ẩn/hiện cụm cài đặt thời gian delay (Label + NumericUpDown)
         private bool _showDelaySetting = true;
-        // Cờ chặn sự kiện CheckedChanged chạy lặp khi đang đồng bộ trạng thái từ file/Registry
         private bool _suppressDelayEvent;
-        // Chặn ValueChanged chạy lặp khi đang nạp giá trị từ ui_settings.ini
         private bool _suppressDelaySecondsEvent;
+
         #endregion
 
         #region 2. Khởi Tạo Form & Sự Kiện Giao Diện
@@ -84,11 +95,11 @@ namespace WFAAutoScanData
             // Cho phép Form bắt sự kiện bàn phím trước khi chuyển tới các Control con (phục vụ quét HID)
             KeyPreview = true;
 
-            // Lưu lại màu nền chuẩn ban đầu để khôi phục sau khi hết báo động lỗi
+            // Lưu lại màu nền chuẩn ban đầu để khôi phục sau khi tắt báo động
             _originalBackColor = BackColor;
             _originalGridBackColor = dgvScanned.BackgroundColor;
 
-            // Cấu hình Timer chớp nháy báo động (chu kỳ 350ms một lần đổi màu)
+            // Cấu hình Timer chớp nháy cảnh báo (chu kỳ 350ms đổi màu một lần)
             _alertBlinkTimer.Interval = 350;
             _alertBlinkTimer.Tick += AlertBlinkTimer_Tick;
 
@@ -100,11 +111,11 @@ namespace WFAAutoScanData
             LoadPrinters();
             cmbPrinter.SelectedIndexChanged += CmbPrinter_SelectedIndexChanged;
 
-            // Đăng ký sự kiện nhận mã vạch và lỗi từ lớp điều khiển cổng COM
+            // Đăng ký sự kiện nhận mã vạch và lỗi từ lớp điều khiển cổng COM máy quét
             _comScanner.BarcodeReceived += OnComBarcodeReceived;
             _comScanner.ScannerError += OnComScannerError;
 
-            // Cấu hình Timer Timeout theo giá trị NumericUpDown trên giao diện (giây -> mili-giây)
+            // Cấu hình Timer Timeout theo giá trị NumericUpDown (giây -> mili-giây)
             _timeoutTimer.Interval = (int)numTimeoutSec.Value * 1000;
             _timeoutTimer.Tick += TimeoutTimer_Tick;
             numTimeoutSec.ValueChanged += (_, __) =>
@@ -113,7 +124,7 @@ namespace WFAAutoScanData
                 if (_isStarted && !_isStoppedByError) ResetTimer();
             };
 
-            // Đăng ký sự kiện phím và nút bấm chức năng
+            // Đăng ký sự kiện phím và các nút bấm chức năng
             txtManualTest.KeyDown += TxtManualTest_KeyDown;
             btnStart.Click += (_, __) => StartScanning();
             btnResume.Click += (_, __) => ResumeAfterError();
@@ -121,41 +132,120 @@ namespace WFAAutoScanData
             btnClearList.Click += (_, __) => ClearList();
             btnRefreshCom.Click += (_, __) => LoadComPorts();
 
-            btnStart.Enabled = true;
             btnResume.Enabled = false;
 
-            // Khởi tạo liên kết bản quyền ở chân trang và nạp cổng COM
+            // Khởi tạo link bản quyền ở chân Form và nạp danh sách cổng COM
             InitLicenseFooterLabel();
             LoadComPorts();
             _timeoutTimer.Stop();
-            // Nạp sự kiện khỏi động cùng windows
-            InitAutoStartOption();
-            // nạp sự kiện bật tắt hiện thời gian quét
-            InitShowScanTimeOption();
-            // Nạp sự kiện ẩn hiện thời gian delay
-            InitDelayVisibilityOption();
-            // Nạp lưu thời gian delay vào file Ui
-            InitDelaySecondsOption();
-            // Đưa giao diện về trạng thái sẵn sàng
-            SetWaitingStartStatus("CHỜ BẮT ĐẦU — Chọn cổng COM / máy in / số giây rồi bấm 'Bắt đầu'...");
 
-            // Kiểm tra trạng thái bản quyền (nếu chưa có hoặc hết hạn sẽ hiện hộp thoại kích hoạt)
+            // Nạp các tùy chọn cấu hình giao diện từ File / Registry
+            InitAutoStartOption();
+            InitShowScanTimeOption();
+            InitDelayVisibilityOption();
+            InitDelaySecondsOption();
+
+            // Kiểm tra trạng thái bản quyền (kích hoạt nếu chưa hợp lệ)
             RefreshLicenseState(promptIfInvalid: true);
+
+            // Cập nhật trạng thái hiển thị của nút Bắt đầu theo cờ cấu hình
+            ApplyStartButtonState();
+
+            // Gán sự kiện Form Shown để kích hoạt chế độ tự chạy (nếu được cấu hình)
+            Shown -= Main_Shown_AutoStart;
+            Shown += Main_Shown_AutoStart;
         }
+
         /// <summary>
-        /// Nạp số giây delay từ _uiPrefs vào numTimeoutSec và gắn sự kiện tự lưu khi đổi số.
+        /// Áp dụng trạng thái Ẩn/Hiện và Bật/Tắt cho nút "Bắt đầu" dựa theo cấu hình _requireManualStart.
+        /// </summary>
+        private void ApplyStartButtonState()
+        {
+            if (btnStart == null) return;
+
+            // Nếu cờ bật: Hiện nút và chỉ cho phép bấm khi chưa bắt đầu
+            btnStart.Visible = _requireManualStart;
+            btnStart.Enabled = _requireManualStart && !_isStarted;
+        }
+
+        /// <summary>
+        /// Xử lý tự động chạy sau khi Form đã hiển thị lên màn hình.
+        /// </summary>
+        private void Main_Shown_AutoStart(object sender, EventArgs e)
+        {
+            if (_autoStarted) return;
+
+            // Nếu yêu cầu nhấn nút thủ công: Giữ trạng thái chờ bấm nút
+            if (_requireManualStart)
+            {
+                _isStarted = false;
+                ApplyStartButtonState();
+                SetWaitingStartStatus("CHỜ BẮT ĐẦU — Chọn cổng COM / máy in rồi bấm 'Bắt đầu'...");
+                txtManualTest.Focus();
+                return;
+            }
+
+            // Nếu cấu hình tự động chạy: Kiểm tra bản quyền và khởi động pipeline quét
+            if (!RefreshLicenseState(promptIfInvalid: false)) return;
+
+            _autoStarted = true;
+            StartScanning();
+        }
+
+        /// <summary>
+        /// Xử lý khi nhấn phím Enter trên ô nhập mã test thủ công.
+        /// </summary>
+        private void TxtManualTest_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode != Keys.Enter) return;
+
+            // Chặn phát tiếng beep mặc định của Windows Forms khi nhấn Enter trong TextBox
+            e.SuppressKeyPress = true;
+            e.Handled = true;
+
+            string code = txtManualTest.Text.Trim();
+            if (string.IsNullOrEmpty(code)) return;
+
+            // Kiểm tra xem hệ thống đã bắt đầu chạy chưa
+            if (!_isStarted)
+            {
+                if (_requireManualStart)
+                {
+                    MessageBox.Show(this, "Hệ thống chưa bắt đầu. Vui lòng bấm nút 'Bắt đầu' trước khi quét hoặc nhập mã test.",
+                        "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                else
+                {
+                    MessageBox.Show(this, "Hệ thống chưa sẵn sàng (vui lòng kiểm tra bản quyền hoặc cổng COM).",
+                        "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                return;
+            }
+
+            // Kiểm tra hệ thống có đang bị tạm dừng do lỗi tem / trùng mã không
+            if (_isStoppedByError)
+            {
+                MessageBox.Show(this, "Hệ thống đang dừng do phát hiện tem lỗi hoặc trùng mã. Vui lòng xử lý và bấm 'Tiếp tục'.",
+                    "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            // Xóa ô nhập và đưa chuỗi vào luồng xử lý mã tem
+            txtManualTest.Clear();
+            HandleCode(code);
+        }
+
+        /// <summary>
+        /// Nạp số giây delay từ _uiPrefs vào NumericUpDown và gán sự kiện lưu file.
         /// </summary>
         private void InitDelaySecondsOption()
         {
             if (numTimeoutSec == null) return;
 
-            // Tránh văng lỗi nếu file lưu số lớn (ví dụ 43000) mà Designer đang để Maximum = 100
             if (numTimeoutSec.Maximum < _uiPrefs.DelaySeconds)
                 numTimeoutSec.Maximum = Math.Max(numTimeoutSec.Maximum, 100000);
 
-            decimal clamped = Math.Min(
-                numTimeoutSec.Maximum,
-                Math.Max(numTimeoutSec.Minimum, _uiPrefs.DelaySeconds));
+            decimal clamped = Math.Min(numTimeoutSec.Maximum, Math.Max(numTimeoutSec.Minimum, _uiPrefs.DelaySeconds));
 
             _suppressDelaySecondsEvent = true;
             numTimeoutSec.Value = clamped;
@@ -164,22 +254,22 @@ namespace WFAAutoScanData
             numTimeoutSec.ValueChanged -= numTimeoutSec_ValueChanged;
             numTimeoutSec.ValueChanged += numTimeoutSec_ValueChanged;
         }
+
         /// <summary>
-        /// Lưu số giây delay xuống ui_settings.ini mỗi khi người dùng thay đổi trên NumericUpDown.
+        /// Lưu số giây delay xuống file ui_settings.ini khi thay đổi giá trị.
         /// </summary>
         private void numTimeoutSec_ValueChanged(object sender, EventArgs e)
         {
             if (_suppressDelaySecondsEvent || numTimeoutSec == null) return;
-
             _uiPrefs.DelaySeconds = (int)numTimeoutSec.Value;
             UiSettingsStore.Save(_uiPrefs, out _);
         }
+
         /// <summary>
-        /// Đọc cấu hình cột thời gian quét từ ui_settings.ini và đồng bộ vào chkShowScanTime.
+        /// Đọc cấu hình ẩn/hiện cột thời gian quét từ file ui_settings.ini và đồng bộ CheckBox.
         /// </summary>
         private void InitShowScanTimeOption()
         {
-            // Nạp trực tiếp vào _uiPrefs cấp Form để các hàm khác dùng chung 1 nguồn dữ liệu
             _uiPrefs = UiSettingsStore.Load();
             _showScanTimeColumn = _uiPrefs.ShowScanTime;
 
@@ -189,15 +279,13 @@ namespace WFAAutoScanData
             chkShowScanTime.Checked = _showScanTimeColumn;
             _suppressShowScanTimeEvent = false;
 
-            // Gỡ trước khi gắn để tránh đăng ký trùng sự kiện nếu hàm bị gọi lại
             chkShowScanTime.CheckedChanged -= chkShowScanTime_CheckedChanged;
             chkShowScanTime.CheckedChanged += chkShowScanTime_CheckedChanged;
         }
 
         /// <summary>
-        /// Ghi cấu hình UI ra ui_settings.ini và tạm hiển thị trạng thái debug lên tiêu đề Form.
+        /// Ghi cấu hình giao diện ra file ui_settings.ini.
         /// </summary>
-        /// <param name="source">Nhãn nguồn gọi lưu (Scan / Delay).</param>
         private void PersistUiPrefs(string source)
         {
             UiSettingsStore.Save(_uiPrefs, out string err);
@@ -207,7 +295,7 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Xử lý khi người dùng tick/bỏ tick cột thời gian quét trên Grid và file Excel xuất ra.
+        /// Xử lý khi người dùng thay đổi tùy chọn hiển thị cột thời gian.
         /// </summary>
         private void chkShowScanTime_CheckedChanged(object sender, EventArgs e)
         {
@@ -216,38 +304,31 @@ namespace WFAAutoScanData
             _showScanTimeColumn = chkShowScanTime.Checked;
             _uiPrefs.ShowScanTime = _showScanTimeColumn;
             PersistUiPrefs("Scan");
-
             SetupGridColumns();
             dgvScanned.Refresh();
         }
 
         /// <summary>
-        /// Khởi tạo trạng thái ẩn/hiện cụm thời gian delay (lblTimeout, numTimeoutSec) theo _uiPrefs.
+        /// Khởi tạo trạng thái ẩn/hiện cụm cài đặt delay (lblTimeout, numTimeoutSec).
         /// </summary>
         private void InitDelayVisibilityOption()
         {
             _showDelaySetting = _uiPrefs.ShowDelaySetting;
-
             if (chkEnableDelay != null)
             {
-                // Đồng bộ checkbox trước rồi mới gắn event để không kích hoạt lưu sai ở lần đầu
                 _suppressDelayEvent = true;
-                chkEnableDelay.Checked = !_showDelaySetting; // Đang tick = Ẩn cụm delay
+                chkEnableDelay.Checked = !_showDelaySetting; // Tick = Ẩn cụm delay
                 _suppressDelayEvent = false;
-
                 chkEnableDelay.CheckedChanged -= chkEnableDelay_CheckedChanged;
                 chkEnableDelay.CheckedChanged += chkEnableDelay_CheckedChanged;
             }
 
-            // Không ghi lại file ngay lúc khởi tạo vì vừa đọc lên
             SetDelayControlsVisible(_showDelaySetting, saveToDisk: false);
         }
 
         /// <summary>
-        /// Áp dụng trạng thái ẩn/hiện cho cụm điều khiển delay và lưu ui_settings.ini nếu cần.
+        /// Cập nhật hiển thị cụm điều khiển delay và lưu cấu hình nếu cần.
         /// </summary>
-        /// <param name="visible">true = hiện lblTimeout & numTimeoutSec, false = ẩn.</param>
-        /// <param name="saveToDisk">true = ghi thay đổi xuống ui_settings.ini.</param>
         private void SetDelayControlsVisible(bool visible, bool saveToDisk = true)
         {
             _showDelaySetting = visible;
@@ -263,24 +344,21 @@ namespace WFAAutoScanData
                 _suppressDelayEvent = false;
             }
 
-            if (saveToDisk)
-                PersistUiPrefs("Delay");
+            if (saveToDisk) PersistUiPrefs("Delay");
         }
 
         /// <summary>
-        /// Xử lý khi người dùng tick/bỏ tick checkbox "Ẩn thời gian delay giữa 2 tem".
+        /// Xử lý khi người dùng tick chọn ẩn/hiện cụm cài đặt delay.
         /// </summary>
         private void chkEnableDelay_CheckedChanged(object sender, EventArgs e)
         {
             if (_suppressDelayEvent) return;
-
-            // Checkbox mang nghĩa "Ẩn", nên trạng thái "Hiện" sẽ là đảo của Checked
             bool showDelay = !chkEnableDelay.Checked;
             SetDelayControlsVisible(showDelay, saveToDisk: true);
         }
 
         /// <summary>
-        /// Đọc trạng thái tự khởi động cùng Windows từ Registry và đồng bộ lên chkAutoStart.
+        /// Đọc trạng thái tự khởi động cùng Windows từ Registry và đồng bộ lên CheckBox.
         /// </summary>
         private void InitAutoStartOption()
         {
@@ -295,7 +373,7 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Bật/tắt tự khởi động cùng Windows qua Registry và hoàn tác checkbox nếu ghi lỗi.
+        /// Cập nhật cấu hình tự khởi động cùng Windows vào Registry.
         /// </summary>
         private void chkAutoStart_CheckedChanged(object sender, EventArgs e)
         {
@@ -304,27 +382,24 @@ namespace WFAAutoScanData
             bool enable = chkAutoStart.Checked;
             if (!StartupManager.SetEnabled(enable, out string error))
             {
-                // Hoàn tác trạng thái tick mà không bắn lại CheckedChanged
                 _suppressAutoStartEvent = true;
                 chkAutoStart.Checked = !enable;
                 _suppressAutoStartEvent = false;
-
                 MessageBox.Show(this, $"Không cập nhật được tự khởi động: {error}", "Lỗi",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            SetRunningStatus(enable
-                ? "Đã bật tự khởi động cùng Windows"
-                : "Đã tắt tự khởi động cùng Windows");
+            SetRunningStatus(enable ? "Đã bật tự khởi động cùng Windows" : "Đã tắt tự khởi động cùng Windows");
         }
+
         /// <summary>
-        /// Đối tượng phụ trợ lưu trữ thông tin cổng COM hiển thị trên ComboBox
+        /// Lớp phụ trợ lưu trữ thông tin cổng COM hiển thị trên ComboBox
         /// </summary>
         private sealed class ComPortItem
         {
-            public string PortName { get; set; }     // Tên cổng thực tế (vd: COM3)
-            public string DisplayName { get; set; }  // Tên hiển thị kèm mô tả thiết bị (vd: COM3 — Honeywell Scanner)
+            public string PortName { get; set; }
+            public string DisplayName { get; set; }
             public override string ToString() => DisplayName;
         }
 
@@ -333,7 +408,7 @@ namespace WFAAutoScanData
         #region 3. Quản Lý Bản Quyền (License Offline)
 
         /// <summary>
-        /// Hiển thị Dialog yêu cầu người dùng nhập mã License kích hoạt phần mềm
+        /// Hiển thị hộp thoại yêu cầu người dùng nhập mã License kích hoạt phần mềm.
         /// </summary>
         private string PromptLicenseKey(string reason, string machineId)
         {
@@ -352,6 +427,7 @@ namespace WFAAutoScanData
                 var lblMachine = new Label { Left = 16, Top = 44, Width = 68, Height = 22, TextAlign = ContentAlignment.MiddleLeft, Text = "Mã máy:" };
                 var txtMachineId = new TextBox { Left = 84, Top = 44, Width = 175, ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = dlg.BackColor, Font = new Font("Consolas", 9.5F, FontStyle.Bold), TabStop = false, Text = machineId };
                 var btnCopyMachine = new Button { Text = "Copy mã", Left = 266, Top = 41, Width = 84, Height = 26, TabStop = false };
+
                 btnCopyMachine.Click += (s, e) =>
                 {
                     if (!string.IsNullOrEmpty(machineId))
@@ -375,13 +451,13 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Kiểm tra tính hợp lệ của bản quyền; cập nhật trạng thái các nút bấm và nhãn hạn sử dụng
+        /// Kiểm tra tính hợp lệ của bản quyền phần mềm và cập nhật giao diện tương ứng.
         /// </summary>
         private bool RefreshLicenseState(bool promptIfInvalid)
         {
             if (AppLicenseManager.IsLicenseValid(out string msg, out DateTime expDate))
             {
-                btnStart.Enabled = true;
+                ApplyStartButtonState();
                 Text = "Quét Tem Máy In";
 
                 if (_lblLicenseExpire != null)
@@ -392,25 +468,33 @@ namespace WFAAutoScanData
                 }
 
                 if (!_isStarted && !_isStoppedByError)
-                    SetRunningStatus($"SẴN SÀNG — {msg}");
+                {
+                    SetWaitingStartStatus(_requireManualStart
+                        ? "CHỜ BẮT ĐẦU — Bấm 'Bắt đầu' để vận hành hệ thống..."
+                        : $"SẴN SÀNG — {msg}");
+                }
 
                 return true;
             }
 
-            // Bản quyền hết hạn hoặc không hợp lệ -> Khóa hệ thống
+            // Bản quyền không hợp lệ hoặc hết hạn -> Khóa hệ thống
             _isStarted = false;
-            btnStart.Enabled = false;
+            if (btnStart != null)
+            {
+                btnStart.Visible = false;
+                btnStart.Enabled = false;
+            }
 
             if (_lblLicenseExpire != null)
             {
                 _lblLicenseExpire.Text = "HSD: Chưa kích hoạt";
                 _lblLicenseExpire.ForeColor = Color.Crimson;
             }
+
             SetRunningStatus($"CHƯA KÍCH HOẠT / HẾT HẠN — {msg}");
 
             if (!promptIfInvalid) return false;
 
-            // Vòng lặp yêu cầu nhập Key cho tới khi hợp lệ hoặc người dùng bấm Hủy
             string machineId = AppLicenseManager.GetMachineId();
             while (true)
             {
@@ -422,12 +506,13 @@ namespace WFAAutoScanData
                     MessageBox.Show(this, okMsg, "Kích hoạt thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return RefreshLicenseState(promptIfInvalid: false);
                 }
+
                 MessageBox.Show(this, okMsg, "Key không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
         /// <summary>
-        /// Khởi tạo định dạng link nhãn License ở chân Form
+        /// Định dạng nhãn hiển thị thông tin bản quyền ở chân Form.
         /// </summary>
         private void InitLicenseFooterLabel()
         {
@@ -443,12 +528,13 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Cho phép người dùng click vào nhãn bản quyền để gia hạn hoặc thay key mới
+        /// Xử lý khi nhấn vào nhãn bản quyền để gia hạn hoặc nhập Key mới.
         /// </summary>
         private void LblLicenseExpire_Click(object sender, EventArgs e)
         {
             AppLicenseManager.IsLicenseValid(out string currentMsg, out _);
             string machineId = AppLicenseManager.GetMachineId();
+
             while (true)
             {
                 string inputKey = PromptLicenseKey($"Gia hạn / Đổi key — {currentMsg}", machineId);
@@ -460,6 +546,7 @@ namespace WFAAutoScanData
                     RefreshLicenseState(promptIfInvalid: false);
                     return;
                 }
+
                 MessageBox.Show(this, okMsg, "Key không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
@@ -469,7 +556,7 @@ namespace WFAAutoScanData
         #region 4. Quản Lý Thiết Bị (Cổng COM & Máy In)
 
         /// <summary>
-        /// Lấy cổng COM đang được chọn trên giao diện
+        /// Lấy cổng COM đang được chọn trên ComboBox giao diện.
         /// </summary>
         private string GetSelectedComPort()
         {
@@ -488,16 +575,17 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Quét và nạp danh sách cổng COM vật lý / ảo kèm tên mô tả thân thiện từ WMI
+        /// Quét và nạp danh sách cổng COM khả dụng trên máy tính vào ComboBox.
         /// </summary>
         private void LoadComPorts()
         {
             string previousPort = GetSelectedComPort();
             string[] ports = SerialPort.GetPortNames();
             Array.Sort(ports);
-            Dictionary<string, string> friendlyNames = GetComFriendlyNames();
 
+            Dictionary<string, string> friendlyNames = GetComFriendlyNames();
             cboComPort.Items.Clear();
+
             int autoSelectIdx = -1, prevSelectIdx = -1, defaultSelectIdx = -1;
 
             for (int i = 0; i < ports.Length; i++)
@@ -506,13 +594,13 @@ namespace WFAAutoScanData
                 string label = friendlyNames.TryGetValue(port, out string desc) ? $"{port} — {desc}" : port;
                 cboComPort.Items.Add(new ComPortItem { PortName = port, DisplayName = label });
 
-                // Ưu tiên 1: Chọn cổng từng chọn trước đó
+                // Ưu tiên 1: Cổng từng được chọn trước đó
                 if (string.Equals(port, previousPort, StringComparison.OrdinalIgnoreCase)) prevSelectIdx = i;
 
-                // Ưu tiên 2: Chọn cổng COM mặc định
+                // Ưu tiên 2: Cổng COM mặc định (COM3)
                 if (string.Equals(port, DefaultScannerComPort, StringComparison.OrdinalIgnoreCase)) defaultSelectIdx = i;
 
-                // Ưu tiên 0: Tự động nhận diện thiết bị mang nhãn Voyager / Honeywell
+                // Ưu tiên 0: Tự nhận diện thiết bị mang tên Voyager / Honeywell
                 if (autoSelectIdx < 0 && (label.IndexOf("Voyager", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                          label.IndexOf("Honeywell", StringComparison.OrdinalIgnoreCase) >= 0))
                 {
@@ -529,7 +617,7 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Truy vấn WMI lấy thông tin tên phần cứng đầy đủ của cổng COM (vd: Honeywell 1450g (COM3))
+        /// Truy vấn WMI để lấy tên thiết bị chi tiết gắn liền với cổng COM (vd: Honeywell 1450g (COM3)).
         /// </summary>
         private Dictionary<string, string> GetComFriendlyNames()
         {
@@ -542,6 +630,7 @@ namespace WFAAutoScanData
                     {
                         string name = obj["Name"]?.ToString();
                         if (string.IsNullOrWhiteSpace(name)) continue;
+
                         Match m = Regex.Match(name, @"\((COM\d+)\)", RegexOptions.IgnoreCase);
                         if (m.Success) result[m.Groups[1].Value.ToUpperInvariant()] = name;
                     }
@@ -549,13 +638,13 @@ namespace WFAAutoScanData
             }
             catch
             {
-                // Bỏ qua lỗi WMI nếu hệ điều hành bị giới hạn quyền Administrator
+                // Bỏ qua lỗi WMI nếu bị giới hạn quyền tài khoản Windows
             }
             return result;
         }
 
         /// <summary>
-        /// Nạp danh sách máy in đã cài đặt trong Windows vào ComboBox
+        /// Nạp danh sách máy in đã cài đặt trong Windows vào ComboBox.
         /// </summary>
         private void LoadPrinters()
         {
@@ -571,7 +660,7 @@ namespace WFAAutoScanData
                 return;
             }
 
-            // Tìm máy in có tên khớp với máy in nhãn Zebra
+            // Tự động tìm máy in khớp với tên máy in nhãn Zebra
             int matchedIndex = -1;
             for (int i = 0; i < cmbPrinter.Items.Count; i++)
             {
@@ -597,7 +686,7 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Kiểm tra tên máy in có phải máy in vật lý hay không (loại trừ máy in ảo Print to PDF)
+        /// Kiểm tra tên máy in có phải là máy in nhãn vật lý hay không (loại trừ máy in ảo PDF).
         /// </summary>
         private bool HasPhysicalPrinter(string printerName) =>
             !string.IsNullOrWhiteSpace(printerName) &&
@@ -620,22 +709,22 @@ namespace WFAAutoScanData
         };
 
         /// <summary>
-        /// Quy đổi 1 cụm chuỗi thời gian thô thành định dạng chuẩn yyyy-MM-dd HH:mm:ss
-        /// Hỗ trợ: Chuỗi 14 ký tự thuần số (yyyyMMddHHmmss) hoặc 12 ký tự mã hóa (YYYY + MonthChar + DayChar + HHmmss)
+        /// Quy đổi 1 cụm chuỗi thời gian thô thành định dạng chuẩn yyyy-MM-dd HH:mm:ss.
+        /// Hỗ trợ định dạng 14 ký tự số thuần (yyyyMMddHHmmss) hoặc 12 ký tự nén (YYYY + MonthChar + DayChar + HHmmss).
         /// </summary>
         private string DecodeSingleTimePart(string rawPart)
         {
             if (string.IsNullOrWhiteSpace(rawPart)) return string.Empty;
             string s = rawPart.Trim().ToUpperInvariant();
 
-            // Trường hợp 1: Định dạng 14 ký tự số thuần (vd: 20261215175854)
+            // Định dạng 1: 14 ký tự số thuần (vd: 20261215175854)
             if (s.Length >= 14 && DateTime.TryParseExact(s.Substring(0, 14), "yyyyMMddHHmmss",
                 null, System.Globalization.DateTimeStyles.None, out DateTime dt14))
             {
                 return dt14.ToString("yyyy-MM-dd HH:mm:ss");
             }
 
-            // Trường hợp 2: Định dạng 12 ký tự nén (vd: 2026C2172525 -> Năm: 2026, Tháng: C=12, Ngày: 2=2, Giờ: 17:25:25)
+            // Định dạng 2: 12 ký tự nén (vd: 2026C2172525 -> Năm: 2026, Tháng: C=12, Ngày: 2=2, Giờ: 17:25:25)
             if (s.Length >= 12 &&
                 int.TryParse(s.Substring(0, 4), out int y) &&
                 QrDateMonthMap.TryGetValue(s[4], out int m) &&
@@ -651,8 +740,7 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Tách các mốc thời gian từ mã tem sau dấu gạch chéo đầu tiên (lấy tối đa 2 mốc: StartTime và EndTime)
-        /// Trả về cả chuỗi thô (RawKey) và chuỗi đã chuẩn hóa (NormalizedKey)
+        /// Tách các mốc thời gian từ mã tem sau dấu gạch chéo đầu tiên (lấy tối đa 2 mốc: StartTime và EndTime).
         /// </summary>
         private (string RawKey, string NormalizedKey) ExtractTimeKeys(string trimmedCode)
         {
@@ -676,7 +764,7 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Trích xuất mã định danh chính của tem: lấy 4 ký tự liền trước chuỗi "QRVNL" (vd: "A246")
+        /// Trích xuất mã định danh chính của tem: lấy 4 ký tự liền trước chuỗi "QRVNL" (vd: "A246").
         /// </summary>
         private string ExtractCodeKey(string trimmedCode)
         {
@@ -687,7 +775,7 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Kiểm tra chuỗi có chứa các tiền tố báo lỗi hệ thống/phế phẩm hay không
+        /// Kiểm tra chuỗi có chứa các tiền tố lỗi hệ thống hoặc phế phẩm hay không.
         /// </summary>
         private bool IsErrorCode(string code)
         {
@@ -697,28 +785,30 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Kiểm tra tính hợp lệ của cấu trúc tem:
-        /// - Định dạng 1: Có 3 dấu gạch chéo '/', độ dài >= 50 ký tự.
-        /// - Định dạng 2: Có 7 dấu gạch chéo '/', độ dài >= 100 ký tự và không chứa từ khóa phế phẩm (-NG, /NG, -FAIL, ...).
+        /// Kiểm tra tính hợp lệ của cấu trúc tem sản xuất:
+        /// - Chuẩn 1: Có đúng 3 dấu gạch chéo '/', tổng độ dài >= 50 ký tự.
+        /// - Chuẩn 2: Có đúng 7 dấu gạch chéo '/', tổng độ dài >= 100 ký tự và không chứa từ khóa NG/FAIL/ERR/BAD.
         /// </summary>
         private bool IsInvalidLabel(string code)
         {
             if (string.IsNullOrWhiteSpace(code)) return true;
             string trimmed = code.Trim();
+
             if (IsErrorCode(trimmed)) return true;
 
             int slashCount = trimmed.Count(c => c == '/');
             bool isFmt1 = slashCount == 3 && trimmed.Length >= 50;
             bool isFmt2 = slashCount == 7 && trimmed.Length >= 100;
+
             if (!isFmt1 && !isFmt2) return true;
 
-            // Định dạng 2 kiểm tra kỹ hơn xem có đánh dấu NG trên chuyền không
             if (isFmt2)
             {
                 string u = trimmed.ToUpperInvariant();
                 if (u.Contains("-NG") || u.Contains("/NG") || u.Contains("-FAIL") || u.Contains("-ERR") || u.Contains("-BAD"))
                     return true;
             }
+
             return false;
         }
 
@@ -727,13 +817,14 @@ namespace WFAAutoScanData
         #region 6. Xử Lý Luồng Quét & Logic So Khớp Mã
 
         /// <summary>
-        /// Bắt đầu phiên làm việc quét tem
+        /// Bắt đầu phiên làm việc quét tem: Mở cổng COM và kích hoạt Timer giám sát.
         /// </summary>
         private void StartScanning()
         {
             if (!RefreshLicenseState(promptIfInvalid: true) || _isStarted) return;
 
             StopErrorVisualAndSoundAlert();
+
             string comPort = GetSelectedComPort();
             bool comOpened = false;
 
@@ -745,20 +836,25 @@ namespace WFAAutoScanData
                     _comScanner.Start(comPort, DefaultScannerBaudRate);
                     comOpened = true;
                 }
-                catch { comOpened = false; }
+                catch
+                {
+                    comOpened = false;
+                }
             }
 
             _isStarted = true;
             _isStoppedByError = false;
             _buffer.Clear();
+
             cboComPort.Enabled = false;
             btnRefreshCom.Enabled = false;
-            btnStart.Enabled = false;
             btnResume.Enabled = false;
+
+            ApplyStartButtonState();
 
             SetRunningStatus(comOpened
                 ? $"ĐANG CHẠY ({comPort}) — Chờ mã từ máy quét..."
-                : "ĐANG CHẠY (chưa mở COM / chưa chọn máy in) — Quét phím hoặc nhập ô test...");
+                : "ĐANG CHẠY (chưa mở COM / kiểm tra kết nối) — Quét phím hoặc nhập ô test...");
 
             ResetTimer();
             txtManualTest.Clear();
@@ -766,7 +862,7 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Xử lý chuỗi mã vạch vừa nhận được từ đầu đọc hoặc bàn phím
+        /// Xử lý chuỗi mã vạch vừa nhận được từ đầu đọc COM, máy quét phím hoặc ô nhập thủ công.
         /// </summary>
         private void HandleCode(string code)
         {
@@ -775,7 +871,7 @@ namespace WFAAutoScanData
             string trimmedCode = code?.Trim() ?? string.Empty;
             DateTime now = DateTime.Now;
 
-            // 1. Kiểm tra cấu trúc tem / tem mờ / tem rác
+            // 1. Kiểm tra cấu trúc tem / tem mờ / mã lỗi
             if (IsInvalidLabel(trimmedCode))
             {
                 _timeoutTimer.Stop();
@@ -785,14 +881,14 @@ namespace WFAAutoScanData
                 return;
             }
 
-            // 2. Tách khóa định danh (CodeKey) và khóa thời gian (TimeKeys)
+            // 2. Trích xuất khóa định danh chính và khóa thời gian
             string codeKey = ExtractCodeKey(trimmedCode);
             var (rawTimeKey, normTimeKey) = ExtractTimeKeys(trimmedCode);
 
-            // 3. Kiểm tra xem mã này đã từng quét trước đó hay chưa
+            // 3. Kiểm tra trùng mã trong lịch sử quét
             if (!string.IsNullOrEmpty(codeKey) && _scannedByCode.TryGetValue(codeKey, out ScanRecord prevRecord))
             {
-                // Kiểm tra điều kiện quét lặp lại (cùng tem quét lại 2 lần liên tiếp -> Bỏ qua, không báo lỗi)
+                // Trường hợp 3a: Quét lại chính xác tem vừa quét (bỏ qua, không báo lỗi)
                 bool isFullMatch = string.Equals(prevRecord.FullCode, trimmedCode, StringComparison.OrdinalIgnoreCase);
                 bool isSameRawTime = !string.IsNullOrEmpty(rawTimeKey) && string.Equals(prevRecord.RawTimeKey, rawTimeKey, StringComparison.OrdinalIgnoreCase);
                 bool isSameNormTime = !string.IsNullOrEmpty(normTimeKey) && string.Equals(prevRecord.NormTimeKey, normTimeKey, StringComparison.OrdinalIgnoreCase);
@@ -804,7 +900,7 @@ namespace WFAAutoScanData
                     return;
                 }
 
-                // CÙNG MÃ ĐỊNH DANH NHƯNG KHÁC THỜI GIAN -> Phát hiện dán trùng mã / in đè tem -> DỪNG MÁY!
+                // Trường hợp 3b: CÙNG MÃ ĐỊNH DANH NHƯNG KHÁC THỜI GIAN -> Trùng mã / dán đè tem -> DỪNG MÁY!
                 _timeoutTimer.Stop();
                 AddRow(now, trimmedCode, "Trùng Mã Trước");
                 StopWithError($"DỪNG — Trùng mã {codeKey} khác thời gian ({prevRecord.NormTimeKey} vs {normTimeKey})");
@@ -823,14 +919,14 @@ namespace WFAAutoScanData
                 };
             }
 
-            // 5. Thêm dòng trạng thái OK lên lưới và khởi động lại Timer đếm ngược
+            // 5. Thêm dòng trạng thái OK lên bảng và làm mới Timer đếm ngược
             AddRow(now, trimmedCode, "OK");
             SetRunningStatus($"Đã quét #{_stt}: {trimmedCode} ({now:HH:mm:ss})");
             ResetTimer();
         }
 
         /// <summary>
-        /// Callback khi đầu đọc Honeywell qua cổng COM gửi dữ liệu về (chuyển Thread về UI)
+        /// Callback nhận dữ liệu từ đầu đọc Honeywell qua cổng Virtual COM (chuyển luồng về UI).
         /// </summary>
         private void OnComBarcodeReceived(string barcode)
         {
@@ -840,7 +936,7 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Callback khi cổng COM gặp sự cố ngắt kết nối vật lý
+        /// Callback khi cổng COM gặp sự cố ngắt kết nối vật lý.
         /// </summary>
         private void OnComScannerError(string message)
         {
@@ -853,7 +949,7 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Sự kiện Timeout: Quá số giây cài đặt mà không thấy tem đi qua máy quét
+        /// Sự kiện Timeout: Quá số giây cài đặt mà không có tem mới đi qua máy quét.
         /// </summary>
         private void TimeoutTimer_Tick(object sender, EventArgs e)
         {
@@ -863,29 +959,35 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Bắt ký tự khi máy quét hoạt động ở chế độ bàn phím (Keyboard Wedge)
+        /// Bắt ký tự từ máy quét hoạt động ở chế độ bàn phím (Keyboard Wedge / USB HID).
         /// </summary>
         protected override void OnKeyPress(KeyPressEventArgs e)
         {
             base.OnKeyPress(e);
-            if (txtManualTest.Focused) return;
+
+            // Nếu con trỏ đang nằm trong ô nhập test thủ công -> Bỏ qua để sự kiện KeyDown của TextBox xử lý
+            if (txtManualTest != null && txtManualTest.Focused) return;
+
             if (!_isStarted || _isStoppedByError)
             {
                 if (_isStoppedByError) e.Handled = true;
                 return;
             }
 
-            // Gặp ký tự kết thúc dòng Enter (\r hoặc \n) -> Hoàn tất 1 mã tem
+            // Gặp ký tự kết thúc dòng (\r hoặc \n) -> Hoàn tất nhận 1 mã vạch
             if (e.KeyChar == '\r' || e.KeyChar == '\n')
             {
                 e.Handled = true;
                 string code = _buffer.ToString().Trim();
                 _buffer.Clear();
-                HandleCode(code);
+                if (!string.IsNullOrEmpty(code))
+                {
+                    HandleCode(code);
+                }
                 return;
             }
 
-            // Tích lũy ký tự thường vào Buffer
+            // Tích lũy ký tự vào bộ đệm
             if (!char.IsControl(e.KeyChar))
             {
                 _buffer.Append(e.KeyChar);
@@ -894,32 +996,7 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Hỗ trợ nhập mã kiểm tra thủ công bằng TextBox trên giao diện
-        /// </summary>
-        private void TxtManualTest_KeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.KeyCode != Keys.Enter) return;
-            e.SuppressKeyPress = true;
-            e.Handled = true;
-
-            if (!_isStarted)
-            {
-                MessageBox.Show("Chưa bắt đầu. Bấm 'Bắt đầu' trước khi quét/nhập mã.");
-                return;
-            }
-            if (_isStoppedByError)
-            {
-                MessageBox.Show("Đang dừng do tem lỗi / trùng mã. Bấm 'Tiếp tục' để chạy tiếp.");
-                return;
-            }
-
-            string code = txtManualTest.Text.Trim();
-            txtManualTest.Clear();
-            HandleCode(code);
-        }
-
-        /// <summary>
-        /// Khởi động lại đồng hồ đếm ngược chờ tem tiếp theo
+        /// Khởi động lại đồng hồ đếm ngược thời gian chờ tem tiếp theo.
         /// </summary>
         private void ResetTimer()
         {
@@ -932,7 +1009,7 @@ namespace WFAAutoScanData
         #region 7. Cấu Hình Bảng Lưới & Thao Tác Dữ Liệu
 
         /// <summary>
-        /// Khởi tạo tiêu đề cột, độ rộng và định dạng màu sắc cho DataGridView
+        /// Khởi tạo tiêu đề cột, độ rộng và định dạng màu sắc cho DataGridView.
         /// </summary>
         private void SetupGridColumns()
         {
@@ -965,7 +1042,6 @@ namespace WFAAutoScanData
             }
             else
             {
-                // Dồn 17 weight của cột Thời gian sang Mã tem cho cân tỉ lệ
                 AddCol(nameof(ScannedRow.MaTem), "Mã tem", 82, 360);
             }
 
@@ -973,7 +1049,7 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Thêm 1 bản ghi mới vào lưới hiển thị và tự động cuộn xuống dòng cuối
+        /// Thêm 1 dòng kết quả quét mới vào lưới và tự động cuộn xuống dòng cuối cùng.
         /// </summary>
         private void AddRow(DateTime now, string code, string status)
         {
@@ -1004,6 +1080,7 @@ namespace WFAAutoScanData
             lblStatus.ForeColor = Color.White;
             lblStatus.Text = message;
         }
+
         private void SetDuplicateStatus(string message)
         {
             SetControlsColor(this, Color.Black);
@@ -1011,8 +1088,9 @@ namespace WFAAutoScanData
             lblStatus.ForeColor = Color.Black;
             lblStatus.Text = message;
         }
+
         /// <summary>
-        /// Đặt lại toàn bộ danh sách, bộ nhớ đệm và giao diện về trạng thái ban đầu
+        /// Xóa sạch dữ liệu hiển thị, đặt lại bộ nhớ đệm và đưa hệ thống về trạng thái ban đầu.
         /// </summary>
         private void ClearList()
         {
@@ -1020,8 +1098,8 @@ namespace WFAAutoScanData
             _comScanner.Stop();
             LoadPrinters();
             LoadComPorts();
-            _timeoutTimer.Stop();
 
+            _timeoutTimer.Stop();
             _isStarted = false;
             _isStoppedByError = false;
             _buffer.Clear();
@@ -1031,10 +1109,19 @@ namespace WFAAutoScanData
 
             cboComPort.Enabled = true;
             btnRefreshCom.Enabled = true;
-            btnStart.Enabled = true;
             btnResume.Enabled = false;
 
-            SetWaitingStartStatus("Đã xóa danh sách — Bấm 'Bắt đầu' để chạy lại...");
+            if (_requireManualStart)
+            {
+                ApplyStartButtonState();
+                SetWaitingStartStatus("Đã xóa danh sách — Bấm 'Bắt đầu' để chạy lại...");
+            }
+            else
+            {
+                // Ở chế độ tự động chạy: Xóa xong tự động kích hoạt lại phiên làm việc
+                StartScanning();
+            }
+
             txtManualTest.Focus();
         }
 
@@ -1043,13 +1130,14 @@ namespace WFAAutoScanData
         #region 8. Cảnh Báo Lỗi, Âm Thanh & Điều Khiển Máy In Spooler
 
         /// <summary>
-        /// Đệ quy đổi màu chữ/nền cho toàn bộ Controls con bên trong Form
+        /// Đổi màu nền và chữ đệ quy cho các Control bên trong Form khi bật/tắt báo động.
         /// </summary>
         private void SetControlsColor(Control parent, Color foreColor, Color? panelBack = null)
         {
             foreach (Control ctrl in parent.Controls)
             {
                 if (ctrl == lblStatus) continue;
+
                 if (ctrl is Button btn) btn.ForeColor = foreColor;
                 else if (ctrl is Label lbl) lbl.ForeColor = foreColor;
                 else if (panelBack.HasValue && (ctrl is Panel || ctrl is GroupBox)) ctrl.BackColor = panelBack.Value;
@@ -1059,21 +1147,23 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Bật cảnh báo: Nháy màn hình màu đỏ và phát âm thanh cảnh báo ngắt quãng
+        /// Bật cảnh báo: Chớp nháy giao diện màu đỏ và phát âm thanh cảnh báo ngắt quãng.
         /// </summary>
         private void StartErrorVisualAndSoundAlert()
         {
             _isAlertBlinking = true;
             _blinkToggle = false;
             _alertBeepCounter = 0;
+
             ApplyAlertFrameColor(alertPhase: true);
             PlayAlertBeepOnce();
+
             _alertBlinkTimer.Stop();
             _alertBlinkTimer.Start();
         }
 
         /// <summary>
-        /// Tắt cảnh báo: Khôi phục lại màu nền ban đầu của ứng dụng
+        /// Tắt cảnh báo: Khôi phục lại màu sắc bình thường của giao diện.
         /// </summary>
         private void StopErrorVisualAndSoundAlert()
         {
@@ -1086,7 +1176,7 @@ namespace WFAAutoScanData
             dgvScanned.BackgroundColor = _originalGridBackColor;
             SetControlsColor(this, Color.Black, _originalBackColor);
 
-            // Đưa dòng cuối cùng của bảng về màu bình thường
+            // Đưa dòng cuối cùng về định dạng bình thường
             if (dgvScanned.Rows.Count > 0)
             {
                 var cell = dgvScanned.Rows[dgvScanned.Rows.Count - 1].DefaultCellStyle;
@@ -1096,7 +1186,7 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Timer đổi màu luân phiên giữa 2 tông đỏ để tạo hiệu ứng nhấp nháy khẩn cấp
+        /// Timer đổi màu luân phiên giữa 2 tông đỏ tạo hiệu ứng nhấp nháy khẩn cấp.
         /// </summary>
         private void AlertBlinkTimer_Tick(object sender, EventArgs e)
         {
@@ -1109,24 +1199,25 @@ namespace WFAAutoScanData
             _blinkToggle = !_blinkToggle;
             ApplyAlertFrameColor(_blinkToggle);
 
-            // Cứ mỗi 4 nhịp nháy (~1.4s) thì phát tiếng Beep cảnh báo một lần
+            // Cứ mỗi 4 nhịp nháy (~1.4 giây) phát 1 hồi còi báo động
             if (++_alertBeepCounter % 4 == 0) PlayAlertBeepOnce();
         }
 
         /// <summary>
-        /// Áp dụng bảng màu cảnh báo đỏ đậm / đỏ tươi
+        /// Đổi tông màu cảnh báo trên toàn bộ các thành phần giao diện.
         /// </summary>
         private void ApplyAlertFrameColor(bool alertPhase)
         {
             BackColor = alertPhase ? Color.FromArgb(180, 20, 28) : Color.FromArgb(115, 10, 16);
             dgvScanned.BackgroundColor = alertPhase ? Color.FromArgb(255, 225, 228) : Color.FromArgb(255, 200, 205);
+
             lblStatus.BackColor = alertPhase ? Color.Red : Color.FromArgb(139, 0, 0);
             lblStatus.ForeColor = Color.White;
 
             Color panelRed = alertPhase ? Color.FromArgb(200, 30, 36) : Color.FromArgb(135, 15, 20);
             SetControlsColor(this, Color.White, panelRed);
 
-            // Tô đỏ dòng tem bị lỗi trên bảng để công nhân dễ nhìn thấy
+            // Tô màu dòng tem lỗi trên bảng để công nhân nhận diện
             if (dgvScanned.Rows.Count > 0)
             {
                 var cell = dgvScanned.Rows[dgvScanned.Rows.Count - 1].DefaultCellStyle;
@@ -1136,7 +1227,7 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Phát 2 tiếng Beep tần số cao qua loa Mainboard/Speaker
+        /// Phát 2 tiếng Beep cảnh báo qua loa Mainboard/Speaker.
         /// </summary>
         private void PlayAlertBeepOnce()
         {
@@ -1150,42 +1241,44 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Dừng hệ thống khi phát hiện sự cố: Kích hoạt báo động và tạm dừng hàng đợi in (Pause Spooler)
+        /// Tạm dừng hệ thống khi phát hiện lỗi/trùng tem: Phát báo động và Pause Spooler máy in Zebra.
         /// </summary>
         private void StopWithError(string message)
         {
             _isStoppedByError = true;
             _buffer.Clear();
             _timeoutTimer.Stop();
+
             StartErrorVisualAndSoundAlert();
             btnResume.Enabled = true;
 
             string targetPrinter = _zebraPrinterName;
             if (!HasPhysicalPrinter(targetPrinter))
             {
-                lblStatus.Text = $"{message} | Máy không có máy in — đã dừng, xử lý xong bấm 'Tiếp tục'.";
+                lblStatus.Text = $"{message} | Máy tính không kết nối máy in — đã dừng, xử lý xong bấm 'Tiếp tục'.";
                 return;
             }
 
-            // Gọi hàm tạm dừng máy in trong luồng phụ (Task.Run) tránh làm đơ giao diện UI
-            lblStatus.Text = $"{message} | Đang tạm dừng Spooler [{targetPrinter}]...";
+            // Gọi hàm tạm dừng máy in trong luồng phụ (Task.Run) để tránh đơ giao diện
+            lblStatus.Text = $"{message} | Đang tạm dừng Spooler máy in [{targetPrinter}]...";
             Task.Run(() => PrinterSpoolerControl.PausePrinter(targetPrinter))
                 .ContinueWith(t =>
                 {
                     if (IsDisposed || !IsHandleCreated) return;
                     bool paused = !t.IsFaulted && t.Result;
+
                     BeginInvoke((Action)(() =>
                     {
                         if (!_isStoppedByError) return;
                         lblStatus.Text = paused
                             ? $"{message} | Đã tạm dừng Spooler [{targetPrinter}]."
-                            : $"{message} | Không dừng được Spooler [{targetPrinter}] (kiểm tra tên máy in).";
+                            : $"{message} | Không dừng được Spooler [{targetPrinter}] (vui lòng kiểm tra tên máy in).";
                     }));
                 });
         }
 
         /// <summary>
-        /// Tiếp tục chạy sau khi công nhân đã xử lý xong tem lỗi
+        /// Tiếp tục vận hành sau khi công nhân đã gỡ bỏ tem lỗi và bấm nút "Tiếp tục".
         /// </summary>
         private void ResumeAfterError()
         {
@@ -1193,8 +1286,8 @@ namespace WFAAutoScanData
             _isStoppedByError = false;
             _buffer.Clear();
             btnResume.Enabled = false;
-            string targetPrinter = _zebraPrinterName;
 
+            string targetPrinter = _zebraPrinterName;
             ResetTimer();
             txtManualTest.Clear();
             txtManualTest.Focus();
@@ -1212,6 +1305,7 @@ namespace WFAAutoScanData
                 {
                     if (IsDisposed || !IsHandleCreated) return;
                     bool resumed = !t.IsFaulted && t.Result;
+
                     BeginInvoke((Action)(() =>
                     {
                         if (_isStoppedByError) return;
@@ -1227,7 +1321,7 @@ namespace WFAAutoScanData
         #region 9. Xuất Báo Cáo Excel (ClosedXML)
 
         /// <summary>
-        /// Xuất toàn bộ danh sách tem quét ra file Excel .xlsx với định dạng bảng biểu chuyên nghiệp
+        /// Xuất toàn bộ danh sách tem đã quét ra file Excel .xlsx với định dạng bảng biểu chuẩn.
         /// </summary>
         private void ExportExcel()
         {
@@ -1254,10 +1348,9 @@ namespace WFAAutoScanData
                 {
                     var ws = wb.Worksheets.Add("DanhSachMa");
 
-                    // 1. Tạo hàng tiêu đề cột (Header) theo cờ _showScanTimeColumn
+                    // 1. Tạo hàng tiêu đề (Header) theo tùy chọn có hiển thị cột thời gian hay không
                     var headers = new List<string> { "STT" };
-                    if (_showScanTimeColumn)
-                        headers.Add("Thời gian");
+                    if (_showScanTimeColumn) headers.Add("Thời gian");
                     headers.Add("Mã tem");
                     headers.Add("Trạng thái");
 
@@ -1282,8 +1375,7 @@ namespace WFAAutoScanData
                         int c = 1;
 
                         ws.Cell(r, c++).Value = row.STT;
-                        if (_showScanTimeColumn)
-                            ws.Cell(r, c++).Value = row.ThoiGian;
+                        if (_showScanTimeColumn) ws.Cell(r, c++).Value = row.ThoiGian;
                         ws.Cell(r, c++).SetValue(row.MaTem);
                         ws.Cell(r, c).Value = row.TrangThai;
                         ws.Row(r).Height = 20;
@@ -1296,25 +1388,27 @@ namespace WFAAutoScanData
                         ws.Cell(r, colTrangThai).Style.Font.SetFontColor(XLColor.FromHtml(isOk ? "#1E7E34" : "#C0392B")).Font.SetBold();
                     }
 
-                    // 3. Kẻ khung viền bảng (Borders) và căn lề
+                    // 3. Căn lề và kẻ khung bảng biểu (Borders)
                     var table = ws.Range(1, 1, lastRow, lastCol);
                     table.Style.Font.SetFontName("Segoe UI").Font.SetFontSize(10).Alignment.SetVertical(XLAlignmentVerticalValues.Center);
+
                     ws.Range(2, 1, lastRow, 1).Style.Alignment.SetHorizontal(XLAlignmentHorizontalValues.Center);
                     if (_showScanTimeColumn)
                         ws.Range(2, 2, lastRow, 2).Style.Alignment.SetHorizontal(XLAlignmentHorizontalValues.Center);
+
                     ws.Range(2, colMaTem, lastRow, colMaTem).Style.Alignment.SetHorizontal(XLAlignmentHorizontalValues.Left);
                     ws.Range(2, colTrangThai, lastRow, colTrangThai).Style.Alignment.SetHorizontal(XLAlignmentHorizontalValues.Center);
 
                     table.Style.Border.SetOutsideBorder(XLBorderStyleValues.Thin).Border.SetOutsideBorderColor(XLColor.FromHtml("#BFBFBF"));
                     table.Style.Border.SetInsideBorder(XLBorderStyleValues.Thin).Border.SetInsideBorderColor(XLColor.FromHtml("#D9D9D9"));
 
-                    // 4. Bật AutoFilter, cố định dòng đầu và tự động căn chỉnh độ rộng cột
+                    // 4. Bật AutoFilter, cố định hàng tiêu đề và tự căn độ rộng cột
                     ws.Range(1, 1, lastRow, lastCol).SetAutoFilter();
                     ws.SheetView.FreezeRows(1);
                     ws.Columns(1, lastCol).AdjustToContents();
+
                     foreach (var col in ws.Columns(1, lastCol)) col.Width += 4;
 
-                    // Giới hạn chiều rộng cột Mã tem tránh bị tràn màn hình
                     if (ws.Column(colMaTem).Width > 85)
                     {
                         ws.Column(colMaTem).Width = 85;
@@ -1328,7 +1422,6 @@ namespace WFAAutoScanData
                 txtManualTest.Focus();
             }
         }
-
 
         #endregion
 
@@ -1348,7 +1441,7 @@ namespace WFAAutoScanData
         #region 11. Các Lớp Phụ Trợ (Model & Driver Thiết Bị)
 
         /// <summary>
-        /// Cấu trúc lưu vết của 1 mã tem đã quét thành công để phục vụ so trùng
+        /// Cấu trúc lưu vết của một mã tem đã quét thành công để phục vụ so sánh trùng mã.
         /// </summary>
         private sealed class ScanRecord
         {
@@ -1359,8 +1452,8 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Driver điều khiển máy quét Honeywell qua cổng Virtual Serial Port (COM)
-        /// Hỗ trợ ghép mảnh dữ liệu theo dòng và lọc chống dội phím (Debounce)
+        /// Driver điều khiển đầu đọc mã vạch Honeywell qua cổng Virtual Serial Port (COM).
+        /// Hỗ trợ ghép mảnh dữ liệu theo dòng (\r, \n) và lọc hiện tượng dội phím/rung tia (Debounce).
         /// </summary>
         private sealed class HoneywellComScanner : IDisposable
         {
@@ -1370,8 +1463,8 @@ namespace WFAAutoScanData
             private string _lastBarcode = string.Empty;
             private DateTime _lastScanTime = DateTime.MinValue;
 
-            public event Action<string> BarcodeReceived; // Sự kiện bắn ra khi nhận đủ 1 mã vạch
-            public event Action<string> ScannerError;    // Sự kiện báo lỗi cổng COM
+            public event Action<string> BarcodeReceived; // Bắn ra khi nhận hoàn chỉnh 1 mã vạch
+            public event Action<string> ScannerError;    // Bắn ra khi có lỗi cổng kết nối
 
             public void Start(string portName, int baudRate)
             {
@@ -1400,7 +1493,7 @@ namespace WFAAutoScanData
                     {
                         _scannerBuffer.Append(chunk);
 
-                        // Vòng lặp cắt các chuỗi hoàn chỉnh dựa theo ký tự xuống dòng (\r hoặc \n)
+                        // Cắt chuỗi hoàn chỉnh dựa theo ký tự xuống dòng (\r hoặc \n)
                         while (true)
                         {
                             string cur = _scannerBuffer.ToString();
@@ -1410,10 +1503,9 @@ namespace WFAAutoScanData
                             string line = cur.Substring(0, idx).Trim();
                             int next = idx;
                             while (next < cur.Length && (cur[next] == '\r' || cur[next] == '\n')) next++;
-
                             _scannerBuffer.Remove(0, next);
 
-                            // Kiểm tra chuỗi rỗng và lọc hiện tượng rung tia/dội mã trong 300ms
+                            // Lọc rung tia / dội mã lặp lại trong khoảng thời gian cực ngắn (< 300ms)
                             if (!string.IsNullOrWhiteSpace(line) && !IsDuplicateBounce(line))
                                 BarcodeReceived?.Invoke(line);
                         }
@@ -1426,7 +1518,7 @@ namespace WFAAutoScanData
             }
 
             /// <summary>
-            /// Chống hiện tượng đầu đọc gửi 2 gói tin cùng 1 mã trong thời gian cực ngắn (< 300ms)
+            /// Chống hiện tượng đầu đọc gửi 2 gói tin cùng 1 mã trong thời gian dưới 300ms.
             /// </summary>
             private bool IsDuplicateBounce(string code)
             {
@@ -1447,6 +1539,7 @@ namespace WFAAutoScanData
                     _port.Dispose();
                     _port = null;
                 }
+
                 lock (_lock)
                 {
                     _scannerBuffer.Clear();
@@ -1458,7 +1551,7 @@ namespace WFAAutoScanData
         }
 
         /// <summary>
-        /// Gọi trực tiếp Win32 API từ winspool.drv để Pause/Resume Spooler máy in Zebra trong Windows
+        /// Gọi Win32 API từ thư viện winspool.drv để Pause / Resume Spooler máy in Zebra trong Windows.
         /// </summary>
         private static class PrinterSpoolerControl
         {
@@ -1474,9 +1567,6 @@ namespace WFAAutoScanData
             [DllImport("winspool.drv", SetLastError = true)]
             private static extern bool ClosePrinter(IntPtr hPrinter);
 
-            /// <summary>
-            /// Gửi lệnh điều khiển trạng thái hàng đợi in
-            /// </summary>
             private static bool ChangePrinterState(string printerName, int command)
             {
                 if (string.IsNullOrWhiteSpace(printerName) || !OpenPrinter(printerName, out IntPtr hPrinter, IntPtr.Zero))
@@ -1492,20 +1582,17 @@ namespace WFAAutoScanData
 
         #endregion
 
-        private void MainForm_Load(object sender, EventArgs e)
-        {
-
-        }
+       
     }
 
     /// <summary>
-    /// Model đại diện cho 1 dòng dữ liệu hiển thị trên DataGridView và xuất Excel
+    /// Model đại diện cho 1 dòng dữ liệu hiển thị trên DataGridView và xuất file Excel.
     /// </summary>
     public class ScannedRow
     {
         public int STT { get; set; }          // Số thứ tự
         public string ThoiGian { get; set; }  // Thời điểm quét (yyyy-MM-dd HH:mm:ss)
-        public string MaTem { get; set; }     // Dữ liệu mã tem
-        public string TrangThai { get; set; } // Kết quả: OK, Trùng Mã Trước, Tem Mờ / Lỗi
+        public string MaTem { get; set; }     // Dữ liệu chuỗi mã tem
+        public string TrangThai { get; set; } // Kết quả kiểm tra: OK, Trùng Mã Trước, Tem Mờ / Lỗi
     }
 }

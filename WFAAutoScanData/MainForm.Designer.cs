@@ -288,7 +288,6 @@ namespace WFAAutoScanData
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
             this.Text = "Quét Tem Máy In -> Danh Sách & Xuất Excel";
             this.TopMost = true;
-            this.Load += new System.EventHandler(this.MainForm_Load);
             ((System.ComponentModel.ISupportInitialize)(this.dgvScanned)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.numTimeoutSec)).EndInit();
             this.ResumeLayout(false);

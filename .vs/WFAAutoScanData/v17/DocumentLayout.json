@@ -7,6 +7,10 @@
       "RelativeMoniker": "D:0:0:{80F1407D-EBE3-4AEE-821A-D62A15AE5842}|WFAAutoScanData\\WFAAutoScanData.csproj|solutionrelative:wfaautoscandata\\mainform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
     {
+      "AbsoluteMoniker": "D:0:0:{80F1407D-EBE3-4AEE-821A-D62A15AE5842}|WFAAutoScanData\\WFAAutoScanData.csproj|e:\\winform\\wfaautoscandata\\wfaautoscandata\\mainform.designer.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{80F1407D-EBE3-4AEE-821A-D62A15AE5842}|WFAAutoScanData\\WFAAutoScanData.csproj|solutionrelative:wfaautoscandata\\mainform.designer.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
       "AbsoluteMoniker": "D:0:0:{80F1407D-EBE3-4AEE-821A-D62A15AE5842}|WFAAutoScanData\\WFAAutoScanData.csproj|E:\\WinForm\\WFAAutoScanData\\wfaautoscandata\\mainform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form",
       "RelativeMoniker": "D:0:0:{80F1407D-EBE3-4AEE-821A-D62A15AE5842}|WFAAutoScanData\\WFAAutoScanData.csproj|solutionrelative:wfaautoscandata\\mainform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form"
     },
@@ -32,11 +36,24 @@
         },
         {
           "DockedHeight": 7,
-          "SelectedChildIndex": 1,
+          "SelectedChildIndex": 2,
           "Children": [
             {
               "$type": "Document",
-              "DocumentIndex": 2,
+              "DocumentIndex": 1,
+              "Title": "MainForm.Designer.cs",
+              "DocumentMoniker": "E:\\WinForm\\WFAAutoScanData\\WFAAutoScanData\\MainForm.Designer.cs",
+              "RelativeDocumentMoniker": "WFAAutoScanData\\MainForm.Designer.cs",
+              "ToolTip": "E:\\WinForm\\WFAAutoScanData\\WFAAutoScanData\\MainForm.Designer.cs",
+              "RelativeToolTip": "WFAAutoScanData\\MainForm.Designer.cs",
+              "ViewState": "AgIAABABAAAAAAAAAAAawCEBAAAgAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-22T09:47:04.581Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 3,
               "Title": "UiSettingsStore.cs",
               "DocumentMoniker": "E:\\WinForm\\WFAAutoScanData\\WFAAutoScanData\\UiSettingsStore.cs",
               "RelativeDocumentMoniker": "WFAAutoScanData\\UiSettingsStore.cs",
@@ -44,8 +61,7 @@
               "RelativeToolTip": "WFAAutoScanData\\UiSettingsStore.cs",
               "ViewState": "AgIAADcAAAAAAAAAAAAcwEUAAAAAAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-12-21T02:22:40.915Z",
-              "EditorCaption": ""
+              "WhenOpened": "2026-12-21T02:22:40.915Z"
             },
             {
               "$type": "Document",
@@ -55,14 +71,14 @@
               "RelativeDocumentMoniker": "WFAAutoScanData\\MainForm.cs",
               "ToolTip": "E:\\WinForm\\WFAAutoScanData\\WFAAutoScanData\\MainForm.cs",
               "RelativeToolTip": "WFAAutoScanData\\MainForm.cs",
-              "ViewState": "AgIAAAcAAAAAAAAAAAAqwEwAAAAAAAAAAAAAAA==",
+              "ViewState": "AgIAACoGAAAAAAAAAAAQwDAGAAAHAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
               "WhenOpened": "2026-12-21T02:00:11.004Z",
               "EditorCaption": ""
             },
             {
               "$type": "Document",
-              "DocumentIndex": 1,
+              "DocumentIndex": 2,
               "Title": "MainForm.cs [Design]",
               "DocumentMoniker": "E:\\WinForm\\WFAAutoScanData\\WFAAutoScanData\\MainForm.cs",
               "RelativeDocumentMoniker": "WFAAutoScanData\\MainForm.cs",
