@@ -53,6 +53,7 @@ namespace WFAAutoScanData
             this.chkAutoStart = new System.Windows.Forms.CheckBox();
             this.chkShowScanTime = new System.Windows.Forms.CheckBox();
             this.chkEnableDelay = new System.Windows.Forms.CheckBox();
+            this.btnExportExcelHistory = new System.Windows.Forms.Button();
             ((System.ComponentModel.ISupportInitialize)(this.dgvScanned)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.numTimeoutSec)).BeginInit();
             this.SuspendLayout();
@@ -261,9 +262,23 @@ namespace WFAAutoScanData
             this.chkEnableDelay.Text = "Ẩn thời gian delay giữa 2 tem";
             this.chkEnableDelay.UseVisualStyleBackColor = true;
             // 
+            // btnExportExcelHistory
+            // 
+            this.btnExportExcelHistory.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(0)))), ((int)(((byte)(192)))), ((int)(((byte)(0)))));
+            this.btnExportExcelHistory.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.btnExportExcelHistory.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
+            this.btnExportExcelHistory.ForeColor = System.Drawing.Color.White;
+            this.btnExportExcelHistory.Location = new System.Drawing.Point(1333, 111);
+            this.btnExportExcelHistory.Name = "btnExportExcelHistory";
+            this.btnExportExcelHistory.Size = new System.Drawing.Size(235, 38);
+            this.btnExportExcelHistory.TabIndex = 23;
+            this.btnExportExcelHistory.Text = "Xuất Excel (.xlsx) Lịch Sử Quét";
+            this.btnExportExcelHistory.UseVisualStyleBackColor = false;
+            // 
             // MainForm
             // 
             this.ClientSize = new System.Drawing.Size(1580, 504);
+            this.Controls.Add(this.btnExportExcelHistory);
             this.Controls.Add(this.chkEnableDelay);
             this.Controls.Add(this.chkShowScanTime);
             this.Controls.Add(this.chkAutoStart);
@@ -300,5 +315,6 @@ namespace WFAAutoScanData
         private CheckBox chkAutoStart;
         private CheckBox chkShowScanTime;
         private CheckBox chkEnableDelay;
+        private Button btnExportExcelHistory;
     }
 }
