@@ -54,6 +54,7 @@ namespace WFAAutoScanData
             this.chkShowScanTime = new System.Windows.Forms.CheckBox();
             this.chkEnableDelay = new System.Windows.Forms.CheckBox();
             this.btnExportExcelHistory = new System.Windows.Forms.Button();
+            this.label2 = new System.Windows.Forms.Label();
             ((System.ComponentModel.ISupportInitialize)(this.dgvScanned)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.numTimeoutSec)).BeginInit();
             this.SuspendLayout();
@@ -123,6 +124,7 @@ namespace WFAAutoScanData
             // 
             // btnRefreshCom
             // 
+            this.btnRefreshCom.Cursor = System.Windows.Forms.Cursors.Hand;
             this.btnRefreshCom.Font = new System.Drawing.Font("Segoe UI", 9F);
             this.btnRefreshCom.Location = new System.Drawing.Point(683, 126);
             this.btnRefreshCom.Name = "btnRefreshCom";
@@ -152,6 +154,7 @@ namespace WFAAutoScanData
             // 
             // btnResume
             // 
+            this.btnResume.Cursor = System.Windows.Forms.Cursors.Hand;
             this.btnResume.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
             this.btnResume.Location = new System.Drawing.Point(156, 452);
             this.btnResume.Name = "btnResume";
@@ -161,6 +164,7 @@ namespace WFAAutoScanData
             // 
             // btnExportExcel
             // 
+            this.btnExportExcel.Cursor = System.Windows.Forms.Cursors.Hand;
             this.btnExportExcel.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
             this.btnExportExcel.Location = new System.Drawing.Point(322, 454);
             this.btnExportExcel.Name = "btnExportExcel";
@@ -170,6 +174,7 @@ namespace WFAAutoScanData
             // 
             // btnClearList
             // 
+            this.btnClearList.Cursor = System.Windows.Forms.Cursors.Hand;
             this.btnClearList.Location = new System.Drawing.Point(518, 454);
             this.btnClearList.Name = "btnClearList";
             this.btnClearList.Size = new System.Drawing.Size(112, 38);
@@ -178,7 +183,7 @@ namespace WFAAutoScanData
             // 
             // lblTimeout
             // 
-            this.lblTimeout.Location = new System.Drawing.Point(1229, 461);
+            this.lblTimeout.Location = new System.Drawing.Point(1231, 454);
             this.lblTimeout.Name = "lblTimeout";
             this.lblTimeout.Size = new System.Drawing.Size(265, 22);
             this.lblTimeout.TabIndex = 7;
@@ -187,9 +192,9 @@ namespace WFAAutoScanData
             // 
             // numTimeoutSec
             // 
-            this.numTimeoutSec.Location = new System.Drawing.Point(1500, 462);
+            this.numTimeoutSec.Location = new System.Drawing.Point(1502, 455);
             this.numTimeoutSec.Maximum = new decimal(new int[] {
-            45000,
+            999999,
             0,
             0,
             0});
@@ -202,7 +207,7 @@ namespace WFAAutoScanData
             this.numTimeoutSec.Size = new System.Drawing.Size(68, 20);
             this.numTimeoutSec.TabIndex = 8;
             this.numTimeoutSec.Value = new decimal(new int[] {
-            43000,
+            99999,
             0,
             0,
             0});
@@ -221,6 +226,7 @@ namespace WFAAutoScanData
             // _lblLicenseExpire
             // 
             this._lblLicenseExpire.AutoSize = true;
+            this._lblLicenseExpire.Cursor = System.Windows.Forms.Cursors.Hand;
             this._lblLicenseExpire.Font = new System.Drawing.Font("Microsoft Sans Serif", 9.75F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this._lblLicenseExpire.Location = new System.Drawing.Point(955, 462);
             this._lblLicenseExpire.Name = "_lblLicenseExpire";
@@ -232,6 +238,7 @@ namespace WFAAutoScanData
             // chkAutoStart
             // 
             this.chkAutoStart.AutoSize = true;
+            this.chkAutoStart.Cursor = System.Windows.Forms.Cursors.Hand;
             this.chkAutoStart.Font = new System.Drawing.Font("Microsoft Sans Serif", 9.75F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.chkAutoStart.Location = new System.Drawing.Point(794, 97);
             this.chkAutoStart.Name = "chkAutoStart";
@@ -243,6 +250,7 @@ namespace WFAAutoScanData
             // chkShowScanTime
             // 
             this.chkShowScanTime.AutoSize = true;
+            this.chkShowScanTime.Cursor = System.Windows.Forms.Cursors.Hand;
             this.chkShowScanTime.Font = new System.Drawing.Font("Microsoft Sans Serif", 9.75F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.chkShowScanTime.Location = new System.Drawing.Point(794, 129);
             this.chkShowScanTime.Name = "chkShowScanTime";
@@ -254,6 +262,7 @@ namespace WFAAutoScanData
             // chkEnableDelay
             // 
             this.chkEnableDelay.AutoSize = true;
+            this.chkEnableDelay.Cursor = System.Windows.Forms.Cursors.Hand;
             this.chkEnableDelay.Font = new System.Drawing.Font("Microsoft Sans Serif", 9.75F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.chkEnableDelay.Location = new System.Drawing.Point(988, 97);
             this.chkEnableDelay.Name = "chkEnableDelay";
@@ -275,9 +284,21 @@ namespace WFAAutoScanData
             this.btnExportExcelHistory.Text = "Xuất Excel (.xlsx) Lịch Sử Quét";
             this.btnExportExcelHistory.UseVisualStyleBackColor = false;
             // 
+            // label2
+            // 
+            this.label2.Font = new System.Drawing.Font("Microsoft Sans Serif", 8.25F, System.Drawing.FontStyle.Italic, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.label2.ForeColor = System.Drawing.Color.IndianRed;
+            this.label2.Location = new System.Drawing.Point(1489, 482);
+            this.label2.Name = "label2";
+            this.label2.Size = new System.Drawing.Size(81, 17);
+            this.label2.TabIndex = 24;
+            this.label2.Text = "Phiên bản:  V2";
+            this.label2.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
+            // 
             // MainForm
             // 
             this.ClientSize = new System.Drawing.Size(1580, 504);
+            this.Controls.Add(this.label2);
             this.Controls.Add(this.btnExportExcelHistory);
             this.Controls.Add(this.chkEnableDelay);
             this.Controls.Add(this.chkShowScanTime);
@@ -316,5 +337,6 @@ namespace WFAAutoScanData
         private CheckBox chkShowScanTime;
         private CheckBox chkEnableDelay;
         private Button btnExportExcelHistory;
+        private Label label2;
     }
 }
