@@ -56,7 +56,7 @@ namespace WFAAutoScanData
         private bool _suppressDelayEvent;
         private bool _suppressDelaySecondsEvent;
 
-        private const int MaxDuplicateSkipCount = 5;
+        private const int MaxDuplicateSkipCount = 10;
         private readonly Dictionary<string, int> _duplicateCountByCode = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         private static readonly string HistoryFolderC = @"C:\WFAAutoScanData";
@@ -112,10 +112,12 @@ namespace WFAAutoScanData
             btnRefreshCom.Click += (_, __) => LoadComPorts();
             btnExportExcelHistory.Click += (_, __) => ExportAllHistoryExcel();
             btnStop.Click += (_, __) => StopScanning();
-
+            // Nút Dạng 1: Xuất nhanh nợ hôm nay ở chân form
             var btnExportDebt = Controls.Find("btnExportDebt", true).FirstOrDefault() as Button;
             if (btnExportDebt != null) btnExportDebt.Click += (_, __) => ExportPendingDebtExcel();
-
+            // Nút Dạng 2: Xuất nợ lọc từ ngày A đến ngày B ở cụm trên
+            var btnExportDebtByDate = Controls.Find("btnExportDebtByDate", true).FirstOrDefault() as Button;
+            if (btnExportDebtByDate != null) btnExportDebtByDate.Click += (_, __) => ExportDebtByDateRangeExcel();
             cboComPort.SelectedIndexChanged += CboComPort_SelectedIndexChanged;
             btnResume.Enabled = false;
 
@@ -781,11 +783,19 @@ namespace WFAAutoScanData
 
         #region 9. Xuất Báo Cáo Excel
 
-        private void ExportPendingDebtExcel()
+        /// <summary>
+        /// Xuất danh sách các tem hiện đang nợ ra Excel kèm theo Ngày/Giờ phát hiện quét thiếu
+        /// </summary>
+        private async void ExportPendingDebtExcel()
         {
+            if (!ConfirmActionPassword("Xuất Excel"))
+            {
+                txtManualTest.Focus();
+                return;
+            }
             if (_pendingDebts.Count == 0)
             {
-                MessageBox.Show(this, "Hiện tại không có tem nào đang nợ!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "Hôm nay không có tem nào đang nợ!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 txtManualTest?.Focus();
                 return;
             }
@@ -793,7 +803,7 @@ namespace WFAAutoScanData
             using (var sfd = new SaveFileDialog
             {
                 Filter = "Excel Workbook (*.xlsx)|*.xlsx",
-                FileName = $"DanhSachTemNo_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx"
+                FileName = $"DanhSachTemNo_HomNay_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx"
             })
             {
                 if (sfd.ShowDialog(this) != DialogResult.OK)
@@ -802,49 +812,178 @@ namespace WFAAutoScanData
                     return;
                 }
 
-                using (var wb = new XLWorkbook())
+                string savePath = sfd.FileName;
+                // Chụp lại danh sách dữ liệu hiện tại
+                var debtList = _pendingDebts.ToList();
+
+                // 👉 KÍCH HOẠT XOAY LOADING TRÊN NÚT BẤM
+                await RunWithButtonLoadingAsync(btnExportDebt, "Đang xuất nợ", () =>
                 {
-                    var ws = wb.Worksheets.Add("TemDangNo");
-
-                    ws.Cell(1, 1).Value = "STT";
-                    ws.Cell(1, 2).Value = "Mã tem nợ";
-                    ws.Cell(1, 3).Value = "Trạng thái";
-
-                    var header = ws.Range(1, 1, 1, 3);
-                    header.Style.Font.Bold = true;
-                    header.Style.Fill.BackgroundColor = XLColor.FromHtml("#C0392B");
-                    header.Style.Font.FontColor = XLColor.White;
-                    header.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    ws.Row(1).Height = 24;
-
-                    int r = 2;
-                    int stt = 1;
-                    foreach (var kvp in _pendingDebts)
+                    using (var wb = new XLWorkbook())
                     {
-                        ws.Cell(r, 1).Value = stt++;
-                        ws.Cell(r, 2).Value = kvp.Key;
-                        ws.Cell(r, 3).Value = "Đang nợ";
+                        var ws = wb.Worksheets.Add("TemDangNo");
+                        ws.Cell(1, 1).Value = "STT";
+                        ws.Cell(1, 2).Value = "Mã tem nợ";
+                        ws.Cell(1, 3).Value = "Thời gian quét thiếu";
+                        ws.Cell(1, 4).Value = "Trạng thái";
 
-                        ws.Cell(r, 3).Style.Font.Bold = true;
-                        ws.Cell(r, 3).Style.Font.FontColor = XLColor.FromHtml("#C0392B");
+                        var header = ws.Range(1, 1, 1, 4);
+                        header.Style.Font.Bold = true;
+                        header.Style.Fill.BackgroundColor = XLColor.FromHtml("#C0392B");
+                        header.Style.Font.FontColor = XLColor.White;
+                        header.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                        ws.Row(1).Height = 24;
 
-                        if (r % 2 == 1)
-                            ws.Range(r, 1, r, 3).Style.Fill.BackgroundColor = XLColor.FromHtml("#FDEDEC");
+                        int r = 2;
+                        int stt = 1;
+                        foreach (var kvp in debtList)
+                        {
+                            ws.Cell(r, 1).Value = stt++;
+                            ws.Cell(r, 2).Value = kvp.Key;
+                            ws.Cell(r, 3).Value = kvp.Value.ThoiGian;
+                            ws.Cell(r, 4).Value = "Đang nợ";
+                            ws.Cell(r, 4).Style.Font.Bold = true;
+                            ws.Cell(r, 4).Style.Font.FontColor = XLColor.FromHtml("#C0392B");
 
-                        ws.Row(r).Height = 20;
-                        r++;
+                            ws.Cell(r, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                            ws.Cell(r, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                            ws.Cell(r, 3).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                            ws.Cell(r, 4).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+                            if (r % 2 == 1)
+                                ws.Range(r, 1, r, 4).Style.Fill.BackgroundColor = XLColor.FromHtml("#FDEDEC");
+
+                            ws.Row(r).Height = 20;
+                            r++;
+                        }
+
+                        ws.Columns(1, 4).AdjustToContents();
+                        wb.SaveAs(savePath);
                     }
+                });
 
-                    ws.Columns(1, 3).AdjustToContents();
-                    wb.SaveAs(sfd.FileName);
-                }
-
-                MessageBox.Show(this, $"Đã xuất danh sách {_pendingDebts.Count} tem đang nợ ra Excel!", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, $"Đã xuất danh sách {_pendingDebts.Count} tem nợ hôm nay thành công!", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 txtManualTest?.Focus();
             }
         }
 
-        private void ExportExcel()
+        /// <summary>
+        /// DẠNG 2: Nút cạnh lọc ngày (btnExportDebtByDate) — Lọc và xuất tem nợ từ Ngày A đến Ngày B
+        /// </summary>
+        private async void ExportDebtByDateRangeExcel()
+        {
+            if (!ConfirmActionPassword("Xuất Excel"))
+            {
+                txtManualTest.Focus();
+                return;
+            }
+            DateTime fromDate = dtpFromDate != null ? dtpFromDate.Value.Date : DateTime.Today;
+            DateTime toDate = dtpToDate != null ? dtpToDate.Value.Date : DateTime.Today;
+            DateTime today = DateTime.Today;
+
+            if (toDate > today)
+            {
+                MessageBox.Show(this, $"Ngày kết thúc lọc nợ không được lớn hơn ngày hiện tại ({today:dd/MM/yyyy}).", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                dtpToDate?.Focus();
+                return;
+            }
+            if (fromDate > toDate)
+            {
+                MessageBox.Show(this, "Ngày bắt đầu không được lớn hơn ngày kết thúc.", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                dtpFromDate?.Focus();
+                return;
+            }
+
+            string fromKey = fromDate.ToString("yyyyMMdd");
+            string toKey = toDate.ToString("yyyyMMdd");
+            string fromDisplay = fromDate.ToString("dd/MM/yyyy");
+            string toDisplay = toDate.ToString("dd/MM/yyyy");
+
+            var filteredDebts = (_allHistory ?? new List<HistoryItem>())
+                .Where(x =>
+                {
+                    if (string.IsNullOrWhiteSpace(x.DateKey)) return false;
+                    string key = x.DateKey.Trim();
+                    bool inDateRange = string.CompareOrdinal(key, fromKey) >= 0 && string.CompareOrdinal(key, toKey) <= 0;
+                    bool isPendingDebt = string.Equals(x.Status, "no_tem", StringComparison.OrdinalIgnoreCase);
+                    return inDateRange && isPendingDebt;
+                })
+                .OrderBy(x => x.DateKey)
+                .ToList();
+
+            if (filteredDebts.Count == 0)
+            {
+                MessageBox.Show(this, $"Không có tem nợ chưa trả nào từ {fromDisplay} đến {toDisplay}.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                txtManualTest?.Focus();
+                return;
+            }
+
+            using (var sfd = new SaveFileDialog
+            {
+                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+                FileName = $"DanhSachTemNo_{fromKey}_{toKey}_{DateTime.Now:HHmmss}.xlsx"
+            })
+            {
+                if (sfd.ShowDialog(this) != DialogResult.OK)
+                {
+                    txtManualTest?.Focus();
+                    return;
+                }
+
+                string savePath = sfd.FileName;
+
+                // 👉 KÍCH HOẠT XOAY LOADING TRÊN NÚT BẤM
+                await RunWithButtonLoadingAsync(btnExportDebtByDate, "Đang lọc nợ", () =>
+                {
+                    using (var wb = new XLWorkbook())
+                    {
+                        var ws = wb.Worksheets.Add("TemDangNo");
+                        ws.Cell(1, 1).Value = "STT";
+                        ws.Cell(1, 2).Value = "Ngày quét thiếu";
+                        ws.Cell(1, 3).Value = "Mã tem nợ";
+                        ws.Cell(1, 4).Value = "Trạng thái";
+
+                        var header = ws.Range(1, 1, 1, 4);
+                        header.Style.Font.Bold = true;
+                        header.Style.Fill.BackgroundColor = XLColor.FromHtml("#C0392B");
+                        header.Style.Font.FontColor = XLColor.White;
+                        header.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                        ws.Row(1).Height = 24;
+
+                        int r = 2;
+                        int stt = 1;
+                        foreach (var item in filteredDebts)
+                        {
+                            ws.Cell(r, 1).Value = stt++;
+                            ws.Cell(r, 2).Value = BarcodeHelper.FormatDateKeyForExcel(item.DateKey);
+                            ws.Cell(r, 3).Value = item.Code;
+                            ws.Cell(r, 4).Value = "Đang nợ";
+                            ws.Cell(r, 4).Style.Font.Bold = true;
+                            ws.Cell(r, 4).Style.Font.FontColor = XLColor.FromHtml("#C0392B");
+
+                            ws.Cell(r, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                            ws.Cell(r, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                            ws.Cell(r, 3).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                            ws.Cell(r, 4).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+                            if (r % 2 == 1)
+                                ws.Range(r, 1, r, 4).Style.Fill.BackgroundColor = XLColor.FromHtml("#FDEDEC");
+
+                            ws.Row(r).Height = 20;
+                            r++;
+                        }
+
+                        ws.Columns(1, 4).AdjustToContents();
+                        wb.SaveAs(savePath);
+                    }
+                });
+
+                MessageBox.Show(this, $"Đã lọc và xuất thành công {filteredDebts.Count} tem nợ ra Excel!", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                txtManualTest?.Focus();
+            }
+        }
+
+        private async void ExportExcel()
         {
             if (!ConfirmActionPassword("Xuất Excel"))
             {
@@ -881,129 +1020,144 @@ namespace WFAAutoScanData
                     return;
                 }
 
-                using (var wb = new XLWorkbook())
+                string savePath = sfd.FileName;
+                bool showTime = _showScanTimeColumn;
+
+                // Chụp lại bản sao dữ liệu (Snapshot) để an toàn đa luồng khi ghi file
+                var rowsSnapshot = useRowsFallback ? _rows.ToList() : null;
+                var todaySnapshot = !useRowsFallback ? todayItems.ToList() : null;
+
+                // 👉 KÍCH HOẠT XOAY LOADING TRÊN NÚT VÀ CHẠY NGẦM KHÔNG ĐƠ UI
+                await RunWithButtonLoadingAsync(btnExportExcel, "Đang xuất Excel", () =>
                 {
-                    var ws = wb.Worksheets.Add("DanhSachMa");
-
-                    var headers = new List<string> { "Ngày", "STT", "Mã đơn" };
-                    if (_showScanTimeColumn) headers.Add("Thời gian");
-                    headers.Add("Mã tem");
-                    headers.Add("Trạng thái");
-
-                    int lastCol = headers.Count;
-                    int colNgay = 1;
-                    int colStt = 2;
-                    int colMaDon = 3;
-                    int colTime = _showScanTimeColumn ? 4 : -1;
-                    int colMaTem = _showScanTimeColumn ? 5 : 4;
-                    int colTrangThai = lastCol;
-
-                    for (int i = 0; i < headers.Count; i++)
-                        ws.Cell(1, i + 1).Value = headers[i];
-
-                    int lastRow = totalCount + 1;
-                    var table = ws.Range(1, 1, lastRow, lastCol);
-                    table.Style.Font.FontName = "Segoe UI";
-                    table.Style.Font.FontSize = 10;
-                    table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-
-                    var headerRange = ws.Range(1, 1, 1, lastCol);
-                    headerRange.Style.Font.Bold = true;
-                    headerRange.Style.Font.FontSize = 11;
-                    headerRange.Style.Font.FontColor = XLColor.White;
-                    headerRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E78");
-                    headerRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    ws.Row(1).Height = 24;
-
-                    for (int i = 0; i < totalCount; i++)
+                    using (var wb = new XLWorkbook())
                     {
-                        int r = i + 2;
-                        string code;
-                        string maDon;
-                        string status;
-                        string timeText = string.Empty;
-                        int sttValue = i + 1;
+                        var ws = wb.Worksheets.Add("DanhSachMa");
 
-                        if (useRowsFallback)
+                        var headers = new List<string> { "Ngày", "STT", "Mã đơn" };
+                        if (showTime) headers.Add("Thời gian");
+                        headers.Add("Mã tem");
+                        headers.Add("Trạng thái");
+
+                        int lastCol = headers.Count;
+                        int colNgay = 1;
+                        int colStt = 2;
+                        int colMaDon = 3;
+                        int colTime = showTime ? 4 : -1;
+                        int colMaTem = showTime ? 5 : 4;
+                        int colTrangThai = lastCol;
+
+                        for (int i = 0; i < headers.Count; i++)
+                            ws.Cell(1, i + 1).Value = headers[i];
+
+                        int lastRow = totalCount + 1;
+                        var table = ws.Range(1, 1, lastRow, lastCol);
+                        table.Style.Font.FontName = "Segoe UI";
+                        table.Style.Font.FontSize = 10;
+                        table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+
+                        var headerRange = ws.Range(1, 1, 1, lastCol);
+                        headerRange.Style.Font.Bold = true;
+                        headerRange.Style.Font.FontSize = 11;
+                        headerRange.Style.Font.FontColor = XLColor.White;
+                        headerRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E78");
+                        headerRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                        ws.Row(1).Height = 24;
+
+                        for (int i = 0; i < totalCount; i++)
                         {
-                            var row = _rows[i];
-                            sttValue = row.STT > 0 ? row.STT : i + 1;
-                            maDon = row.MaDon;
-                            timeText = _showScanTimeColumn ? (row.ThoiGian ?? string.Empty) : string.Empty;
-                            code = row.MaTem;
-                            status = row.TrangThai;
+                            int r = i + 2;
+                            string code;
+                            string maDon;
+                            string status;
+                            string timeText = string.Empty;
+                            int sttValue = i + 1;
+
+                            if (useRowsFallback)
+                            {
+                                var row = rowsSnapshot[i];
+                                sttValue = row.STT > 0 ? row.STT : i + 1;
+                                maDon = row.MaDon;
+                                timeText = showTime ? (row.ThoiGian ?? string.Empty) : string.Empty;
+                                code = row.MaTem;
+                                status = row.TrangThai;
+                            }
+                            else
+                            {
+                                var item = todaySnapshot[i];
+                                maDon = BarcodeHelper.ExtractCodeKey(item.Code);
+                                if (string.IsNullOrEmpty(maDon)) maDon = item.Code;
+                                code = item.Code;
+                                status = item.Status;
+
+                                if (string.Equals(status, "no_tem", StringComparison.OrdinalIgnoreCase)) status = "Nợ tem";
+                                else if (string.Equals(status, "TraNo_OK", StringComparison.OrdinalIgnoreCase)) status = "Đã trả nợ";
+                                else if (string.Equals(status, "ok", StringComparison.OrdinalIgnoreCase)) status = "OK";
+                            }
+
+                            ws.Cell(r, colNgay).Value = todayDisplay;
+                            ws.Cell(r, colStt).Value = sttValue;
+                            ws.Cell(r, colMaDon).Value = maDon;
+                            if (showTime && colTime > 0)
+                                ws.Cell(r, colTime).Value = timeText;
+                            ws.Cell(r, colMaTem).Value = code;
+                            ws.Cell(r, colTrangThai).Value = status;
+                            ws.Row(r).Height = 20;
+
+                            if (i % 2 == 1)
+                                ws.Range(r, 1, r, lastCol).Style.Fill.BackgroundColor = XLColor.FromHtml("#F2F6FA");
+
+                            bool isOk = string.Equals(status?.Trim(), "OK", StringComparison.OrdinalIgnoreCase) ||
+                                        string.Equals(status?.Trim(), "Đã trả nợ", StringComparison.OrdinalIgnoreCase);
+
+                            var statusCell = ws.Cell(r, colTrangThai);
+                            statusCell.Style.Font.Bold = true;
+                            statusCell.Style.Font.FontColor = XLColor.FromHtml(isOk ? "#1E7E34" : "#C0392B");
                         }
-                        else
+
+                        ws.Range(2, colNgay, lastRow, colNgay).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                        ws.Range(2, colStt, lastRow, colStt).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                        ws.Range(2, colMaDon, lastRow, colMaDon).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                        if (showTime && colTime > 0)
+                            ws.Range(2, colTime, lastRow, colTime).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                        ws.Range(2, colMaTem, lastRow, colMaTem).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
+                        ws.Range(2, colTrangThai, lastRow, colTrangThai).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+                        table.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                        table.Style.Border.OutsideBorderColor = XLColor.FromHtml("#BFBFBF");
+                        table.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+                        table.Style.Border.InsideBorderColor = XLColor.FromHtml("#D9D9D9");
+
+                        ws.Range(1, 1, lastRow, lastCol).SetAutoFilter();
+                        ws.SheetView.FreezeRows(1);
+                        ws.Columns(1, lastCol).AdjustToContents();
+
+                        foreach (var col in ws.Columns(1, lastCol))
+                            col.Width += 4;
+
+                        if (ws.Column(colMaTem).Width > 85)
                         {
-                            var item = todayItems[i];
-                            maDon = BarcodeHelper.ExtractCodeKey(item.Code);
-                            if (string.IsNullOrEmpty(maDon)) maDon = item.Code;
-
-                            code = item.Code;
-                            status = item.Status;
-
-                            if (string.Equals(status, "no_tem", StringComparison.OrdinalIgnoreCase)) status = "Nợ tem";
-                            else if (string.Equals(status, "TraNo_OK", StringComparison.OrdinalIgnoreCase)) status = "Đã trả nợ";
-                            else if (string.Equals(status, "ok", StringComparison.OrdinalIgnoreCase)) status = "OK";
+                            ws.Column(colMaTem).Width = 85;
+                            ws.Column(colMaTem).Style.Alignment.WrapText = true;
                         }
 
-                        ws.Cell(r, colNgay).Value = todayDisplay;
-                        ws.Cell(r, colStt).Value = sttValue;
-                        ws.Cell(r, colMaDon).Value = maDon;
-                        if (_showScanTimeColumn && colTime > 0)
-                            ws.Cell(r, colTime).Value = timeText;
-                        ws.Cell(r, colMaTem).Value = code;
-                        ws.Cell(r, colTrangThai).Value = status;
-                        ws.Row(r).Height = 20;
-
-                        if (i % 2 == 1)
-                            ws.Range(r, 1, r, lastCol).Style.Fill.BackgroundColor = XLColor.FromHtml("#F2F6FA");
-
-                        bool isOk = string.Equals(status?.Trim(), "OK", StringComparison.OrdinalIgnoreCase) ||
-                                    string.Equals(status?.Trim(), "Đã trả nợ", StringComparison.OrdinalIgnoreCase);
-                        var statusCell = ws.Cell(r, colTrangThai);
-                        statusCell.Style.Font.Bold = true;
-                        statusCell.Style.Font.FontColor = XLColor.FromHtml(isOk ? "#1E7E34" : "#C0392B");
+                        wb.SaveAs(savePath);
                     }
-
-                    ws.Range(2, colNgay, lastRow, colNgay).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    ws.Range(2, colStt, lastRow, colStt).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    ws.Range(2, colMaDon, lastRow, colMaDon).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-
-                    if (_showScanTimeColumn && colTime > 0)
-                        ws.Range(2, colTime, lastRow, colTime).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-
-                    ws.Range(2, colMaTem, lastRow, colMaTem).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
-                    ws.Range(2, colTrangThai, lastRow, colTrangThai).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-
-                    table.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
-                    table.Style.Border.OutsideBorderColor = XLColor.FromHtml("#BFBFBF");
-                    table.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
-                    table.Style.Border.InsideBorderColor = XLColor.FromHtml("#D9D9D9");
-
-                    ws.Range(1, 1, lastRow, lastCol).SetAutoFilter();
-                    ws.SheetView.FreezeRows(1);
-                    ws.Columns(1, lastCol).AdjustToContents();
-
-                    foreach (var col in ws.Columns(1, lastCol))
-                        col.Width += 4;
-
-                    if (ws.Column(colMaTem).Width > 85)
-                    {
-                        ws.Column(colMaTem).Width = 85;
-                        ws.Column(colMaTem).Style.Alignment.WrapText = true;
-                    }
-
-                    wb.SaveAs(sfd.FileName);
-                }
+                });
 
                 MessageBox.Show(this, $"Xuất Excel ngày {todayDisplay} thành công!", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 txtManualTest.Focus();
             }
         }
 
-        private void ExportAllHistoryExcel()
+
+        private async void ExportAllHistoryExcel()
         {
+            if (!ConfirmActionPassword("Xuất Excel lịch sử"))
+            {
+                txtManualTest.Focus();
+                return;
+            }
             DateTime fromDate = dtpFromDate != null ? dtpFromDate.Value.Date : DateTime.Today;
             DateTime toDate = dtpToDate != null ? dtpToDate.Value.Date : DateTime.Today;
             DateTime today = DateTime.Today;
@@ -1062,87 +1216,93 @@ namespace WFAAutoScanData
                     return;
                 }
 
-                using (var wb = new XLWorkbook())
+                string savePath = sfd.FileName;
+
+                // 👉 KÍCH HOẠT XOAY LOADING TRÊN NÚT VÀ CHẠY NGẦM KHÔNG ĐƠ UI
+                await RunWithButtonLoadingAsync(btnExportExcelHistory, "Đang xuất lịch sử", () =>
                 {
-                    var ws = wb.Worksheets.Add("History");
-
-                    ws.Cell(1, 1).Value = "Ngày";
-                    ws.Cell(1, 2).Value = "Mã đơn";
-                    ws.Cell(1, 3).Value = "Mã tem";
-                    ws.Cell(1, 4).Value = "Trạng thái";
-
-                    var headerRange = ws.Range(1, 1, 1, 4);
-                    headerRange.Style.Font.Bold = true;
-                    headerRange.Style.Font.FontName = "Segoe UI";
-                    headerRange.Style.Font.FontSize = 11;
-                    headerRange.Style.Font.FontColor = XLColor.White;
-                    headerRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E78");
-                    headerRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    headerRange.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-                    ws.Row(1).Height = 24;
-
-                    int rowIdx = 2;
-                    foreach (var item in filteredHistory)
+                    using (var wb = new XLWorkbook())
                     {
-                        string maDon = BarcodeHelper.ExtractCodeKey(item.Code);
-                        if (string.IsNullOrEmpty(maDon)) maDon = item.Code;
+                        var ws = wb.Worksheets.Add("History");
+                        ws.Cell(1, 1).Value = "Ngày";
+                        ws.Cell(1, 2).Value = "Mã đơn";
+                        ws.Cell(1, 3).Value = "Mã tem";
+                        ws.Cell(1, 4).Value = "Trạng thái";
 
-                        string statusText = item.Status;
-                        if (string.Equals(statusText, "no_tem", StringComparison.OrdinalIgnoreCase)) statusText = "Nợ tem";
-                        else if (string.Equals(statusText, "TraNo_OK", StringComparison.OrdinalIgnoreCase)) statusText = "Đã trả nợ";
-                        else if (string.Equals(statusText, "ok", StringComparison.OrdinalIgnoreCase)) statusText = "OK";
+                        var headerRange = ws.Range(1, 1, 1, 4);
+                        headerRange.Style.Font.Bold = true;
+                        headerRange.Style.Font.FontName = "Segoe UI";
+                        headerRange.Style.Font.FontSize = 11;
+                        headerRange.Style.Font.FontColor = XLColor.White;
+                        headerRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E78");
+                        headerRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                        headerRange.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+                        ws.Row(1).Height = 24;
 
-                        ws.Cell(rowIdx, 1).Value = BarcodeHelper.FormatDateKeyForExcel(item.DateKey);
-                        ws.Cell(rowIdx, 2).Value = maDon;
-                        ws.Cell(rowIdx, 3).Value = item.Code;
-                        ws.Cell(rowIdx, 4).Value = statusText;
-
-                        bool isOk = string.Equals(item.Status?.Trim(), "ok", StringComparison.OrdinalIgnoreCase) ||
-                                    string.Equals(item.Status?.Trim(), "TraNo_OK", StringComparison.OrdinalIgnoreCase);
-
-                        var statusCell = ws.Cell(rowIdx, 4);
-                        statusCell.Style.Font.Bold = true;
-                        statusCell.Style.Font.FontColor = XLColor.FromHtml(isOk ? "#1E7E34" : "#C0392B");
-
-                        if (rowIdx % 2 == 1)
+                        int rowIdx = 2;
+                        foreach (var item in filteredHistory)
                         {
-                            ws.Range(rowIdx, 1, rowIdx, 4).Style.Fill.BackgroundColor = XLColor.FromHtml("#F2F6FA");
+                            string maDon = BarcodeHelper.ExtractCodeKey(item.Code);
+                            if (string.IsNullOrEmpty(maDon)) maDon = item.Code;
+
+                            string statusText = item.Status;
+                            if (string.Equals(statusText, "no_tem", StringComparison.OrdinalIgnoreCase)) statusText = "Nợ tem";
+                            else if (string.Equals(statusText, "TraNo_OK", StringComparison.OrdinalIgnoreCase)) statusText = "Đã trả nợ";
+                            else if (string.Equals(statusText, "ok", StringComparison.OrdinalIgnoreCase)) statusText = "OK";
+
+                            ws.Cell(rowIdx, 1).Value = BarcodeHelper.FormatDateKeyForExcel(item.DateKey);
+                            ws.Cell(rowIdx, 2).Value = maDon;
+                            ws.Cell(rowIdx, 3).Value = item.Code;
+                            ws.Cell(rowIdx, 4).Value = statusText;
+
+                            bool isOk = string.Equals(item.Status?.Trim(), "ok", StringComparison.OrdinalIgnoreCase) ||
+                                        string.Equals(item.Status?.Trim(), "TraNo_OK", StringComparison.OrdinalIgnoreCase);
+
+                            var statusCell = ws.Cell(rowIdx, 4);
+                            statusCell.Style.Font.Bold = true;
+                            statusCell.Style.Font.FontColor = XLColor.FromHtml(isOk ? "#1E7E34" : "#C0392B");
+
+                            if (rowIdx % 2 == 1)
+                            {
+                                ws.Range(rowIdx, 1, rowIdx, 4).Style.Fill.BackgroundColor = XLColor.FromHtml("#F2F6FA");
+                            }
+
+                            ws.Row(rowIdx).Height = 20;
+                            rowIdx++;
                         }
 
-                        ws.Row(rowIdx).Height = 20;
-                        rowIdx++;
+                        int lastRow = Math.Max(1, rowIdx - 1);
+                        var table = ws.Range(1, 1, lastRow, 4);
+                        table.Style.Font.FontName = "Segoe UI";
+                        table.Style.Font.FontSize = 10;
+                        table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+
+                        ws.Range(2, 1, lastRow, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                        ws.Range(2, 2, lastRow, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                        ws.Range(2, 3, lastRow, 3).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
+                        ws.Range(2, 4, lastRow, 4).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+                        table.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                        table.Style.Border.OutsideBorderColor = XLColor.FromHtml("#BFBFBF");
+                        table.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+                        table.Style.Border.InsideBorderColor = XLColor.FromHtml("#D9D9D9");
+
+                        ws.SheetView.FreezeRows(1);
+                        ws.Range(1, 1, lastRow, 4).SetAutoFilter();
+
+                        ws.Columns(1, 4).AdjustToContents();
+                        foreach (var col in ws.Columns(1, 4))
+                            col.Width += 4;
+
+                        wb.SaveAs(savePath);
                     }
-
-                    int lastRow = Math.Max(1, rowIdx - 1);
-                    var table = ws.Range(1, 1, lastRow, 4);
-                    table.Style.Font.FontName = "Segoe UI";
-                    table.Style.Font.FontSize = 10;
-                    table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-
-                    ws.Range(2, 1, lastRow, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    ws.Range(2, 2, lastRow, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    ws.Range(2, 3, lastRow, 3).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
-                    ws.Range(2, 4, lastRow, 4).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-
-                    table.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
-                    table.Style.Border.OutsideBorderColor = XLColor.FromHtml("#BFBFBF");
-                    table.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
-                    table.Style.Border.InsideBorderColor = XLColor.FromHtml("#D9D9D9");
-
-                    ws.SheetView.FreezeRows(1);
-                    ws.Range(1, 1, lastRow, 4).SetAutoFilter();
-                    ws.Columns(1, 4).AdjustToContents();
-
-                    foreach (var col in ws.Columns(1, 4))
-                        col.Width += 4;
-
-                    wb.SaveAs(sfd.FileName);
-                }
+                });
 
                 MessageBox.Show(this, $"Xuất Excel thành công!\nKhoảng: {fromDisplay} - {toDisplay}\nTổng cộng: {filteredHistory.Count} dòng.", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 txtManualTest?.Focus();
             }
         }
+
 
         #endregion
 
@@ -1899,5 +2059,57 @@ namespace WFAAutoScanData
         {
             
         }
+        /// <summary>
+        /// Hiệu ứng xoay loading trực tiếp trên nút bấm và chạy tác vụ nặng ngầm bằng Task.Run
+        /// </summary>
+        /// <param name="btn">Nút bấm cần tạo hiệu ứng</param>
+        /// <param name="loadingText">Chữ hiển thị kèm (vd: "Đang xuất Excel")</param>
+        /// <param name="action">Tác vụ xuất Excel cần thực thi</param>
+        private async Task RunWithButtonLoadingAsync(Button btn, string loadingText, Action action)
+        {
+            if (btn == null) return;
+
+            // 1. Lưu lại trạng thái ban đầu của nút
+            string originalText = btn.Text;
+            Color originalBackColor = btn.BackColor;
+            bool originalEnabled = btn.Enabled;
+
+            btn.Enabled = false;
+            Cursor = Cursors.WaitCursor;
+
+            // Bộ ký tự xoay tròn animation (Spinner Frames)
+            string[] spinnerFrames = new string[] { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" };
+            int frame = 0;
+
+            using (var timer = new System.Windows.Forms.Timer())
+            {
+                timer.Interval = 80; // Nhảy khung hình mỗi 80ms cực kỳ mượt mà
+                timer.Tick += (s, e) =>
+                {
+                    btn.Text = $"{spinnerFrames[frame]} {loadingText}...";
+                    frame = (frame + 1) % spinnerFrames.Length;
+                };
+                timer.Start();
+
+                try
+                {
+                    // 2. Chạy tác vụ ghi file ngầm trên Background Thread (không làm đơ giao diện)
+                    await Task.Run(action);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, $"Lỗi trong quá trình xuất Excel: {ex.Message}", "Lỗi xuất file", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                finally
+                {
+                    // 3. Dừng timer và phục hồi trạng thái nút ban đầu
+                    timer.Stop();
+                    btn.Text = originalText;
+                    btn.Enabled = originalEnabled;
+                    Cursor = Cursors.Default;
+                }
+            }
+        }
+
     }
 }
