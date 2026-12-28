@@ -1,12 +1,11 @@
-E:\WinForm\WFAAutoScanData\WFAAutoScanData\bin\Debug\WFAAutoScanData.exe.config
-E:\WinForm\WFAAutoScanData\WFAAutoScanData\bin\Debug\WFAAutoScanData.exe
-E:\WinForm\WFAAutoScanData\WFAAutoScanData\bin\Debug\WFAAutoScanData.pdb
 E:\WinForm\WFAAutoScanData\WFAAutoScanData\obj\Debug\WFAAutoScanData.csproj.AssemblyReference.cache
+E:\WinForm\WFAAutoScanData\WFAAutoScanData\obj\Debug\WFAAutoScanData.MainForm.resources
 E:\WinForm\WFAAutoScanData\WFAAutoScanData\obj\Debug\WFAAutoScanData.Properties.Resources.resources
 E:\WinForm\WFAAutoScanData\WFAAutoScanData\obj\Debug\WFAAutoScanData.csproj.GenerateResource.cache
 E:\WinForm\WFAAutoScanData\WFAAutoScanData\obj\Debug\WFAAutoScanData.csproj.CoreCompileInputs.cache
-E:\WinForm\WFAAutoScanData\WFAAutoScanData\obj\Debug\WFAAutoScanData.exe
-E:\WinForm\WFAAutoScanData\WFAAutoScanData\obj\Debug\WFAAutoScanData.pdb
+E:\WinForm\WFAAutoScanData\WFAAutoScanData\bin\Debug\WFAAutoScanData.exe.config
+E:\WinForm\WFAAutoScanData\WFAAutoScanData\bin\Debug\WFAAutoScanData.exe
+E:\WinForm\WFAAutoScanData\WFAAutoScanData\bin\Debug\WFAAutoScanData.pdb
 E:\WinForm\WFAAutoScanData\WFAAutoScanData\bin\Debug\ClosedXML.xml
 E:\WinForm\WFAAutoScanData\WFAAutoScanData\bin\Debug\ClosedXML.Parser.xml
 E:\WinForm\WFAAutoScanData\WFAAutoScanData\bin\Debug\DocumentFormat.OpenXml.xml
@@ -20,6 +19,7 @@ E:\WinForm\WFAAutoScanData\WFAAutoScanData\bin\Debug\System.Memory.xml
 E:\WinForm\WFAAutoScanData\WFAAutoScanData\bin\Debug\System.Numerics.Vectors.xml
 E:\WinForm\WFAAutoScanData\WFAAutoScanData\bin\Debug\System.Runtime.CompilerServices.Unsafe.xml
 E:\WinForm\WFAAutoScanData\WFAAutoScanData\obj\Debug\WFAAutoS.A756A56C.Up2Date
-E:\WinForm\WFAAutoScanData\WFAAutoScanData\obj\Debug\WFAAutoScanData.MainForm.resources
+E:\WinForm\WFAAutoScanData\WFAAutoScanData\obj\Debug\WFAAutoScanData.exe
+E:\WinForm\WFAAutoScanData\WFAAutoScanData\obj\Debug\WFAAutoScanData.pdb
 E:\WinForm\WFAAutoScanData\WFAAutoScanData\obj\Debug\WFAAutoScanData.csproj.Fody.CopyLocal.cache
 E:\WinForm\WFAAutoScanData\WFAAutoScanData\obj\Debug\WFAAutoScanData.csproj.Fody.RuntimeCopyLocal.cache

@@ -1,14 +1,20 @@
 ﻿using System;
 using System.IO;
+using System.Text;
 
-namespace WFPAutoScanData // giữ đúng namespace của MainForm
+namespace WFPAutoScanData // Giữ đúng namespace của MainForm
 {
     internal sealed class UiPreferences
     {
         public bool ShowScanTime { get; set; } = false;
+
         public bool ShowDelaySetting { get; set; } = true;
-        // Thời gian delay giữa 2 tem (giây), mặc định 15s nếu file chưa có khóa này
+
+        // Thời gian delay giữa 2 tem (giây), mặc định nếu file chưa có khóa này
         public int DelaySeconds { get; set; } = 42000;
+
+        // Mã tem bắt đầu tuần tự (mặc định A001)
+        public string StartLabelCode { get; set; } = "A001";
     }
 
     internal static class UiSettingsStore
@@ -34,11 +40,9 @@ namespace WFPAutoScanData // giữ đúng namespace của MainForm
         public static UiPreferences Load()
         {
             var prefs = new UiPreferences();
-
             try
             {
                 EnsureFolderAndMigrate();
-
                 if (!File.Exists(FilePath))
                     return prefs;
 
@@ -65,6 +69,13 @@ namespace WFPAutoScanData // giữ đúng namespace của MainForm
                         if (int.TryParse(val, out int seconds) && seconds >= 0)
                             prefs.DelaySeconds = seconds;
                     }
+                    // ĐỌC MÃ TEM BẮT ĐẦU TỪ FILE INI
+                    else if (line.StartsWith("StartLabelCode=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string val = line.Substring("StartLabelCode=".Length).Trim();
+                        if (!string.IsNullOrWhiteSpace(val))
+                            prefs.StartLabelCode = val.ToUpperInvariant();
+                    }
                 }
 
                 return prefs;
@@ -81,16 +92,24 @@ namespace WFPAutoScanData // giữ đúng namespace của MainForm
             try
             {
                 Directory.CreateDirectory(FolderPath);
-
                 var safePrefs = prefs ?? new UiPreferences();
+
+                // Đảm bảo mã bắt đầu không bị rỗng khi lưu
+                string startCode = !string.IsNullOrWhiteSpace(safePrefs.StartLabelCode)
+                    ? safePrefs.StartLabelCode.Trim().ToUpperInvariant()
+                    : "A001";
+
+                // GHI NỐI KHÓA StartLabelCode XUỐNG FILE INI
                 string content =
                     $"ShowScanTime={(safePrefs.ShowScanTime ? "true" : "false")}" +
                     Environment.NewLine +
                     $"ShowDelaySetting={(safePrefs.ShowDelaySetting ? "true" : "false")}" +
                     Environment.NewLine +
-                    $"DelaySeconds={Math.Max(0, safePrefs.DelaySeconds)}";
+                    $"DelaySeconds={Math.Max(0, safePrefs.DelaySeconds)}" +
+                    Environment.NewLine +
+                    $"StartLabelCode={startCode}";
 
-                File.WriteAllText(FilePath, content);
+                File.WriteAllText(FilePath, content, Encoding.UTF8);
             }
             catch (Exception ex)
             {

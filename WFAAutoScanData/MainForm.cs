@@ -7,12 +7,12 @@ using System.IO;
 using System.IO.Ports;
 using System.Linq;
 using System.Management;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using ClosedXML.Excel;
+using WFAAutoScanData.WFAAutoScanData;
 using WFPAutoScanData;
 using AppLicenseManager = WFAAutoScanData.OfflineLicenseManager;
 
@@ -20,83 +20,56 @@ namespace WFAAutoScanData
 {
     public partial class MainForm : Form
     {
-        #region 1. Khai Báo Biến & Cấu Hình Phần Cứng
+        #region 1. Khai Báo Biến & Cấu Hình
 
-        // =========================================================================================
-        // CỜ CẤU HÌNH CHẾ ĐỘ NÚT BẮT ĐẦU:
-        // - true  : HIỆN nút "Bắt đầu" (btnStart) và BẮT BUỘC người dùng nhấn nút mới bắt đầu quét.
-        // - false : ẨN nút "Bắt đầu", ứng dụng TỰ ĐỘNG CHẠY ngay khi mở Form / vừa kích hoạt bản quyền.
-        // =========================================================================================
         private bool _requireManualStart = false;
-
-        // Cờ đánh dấu đã tự động chạy lần đầu khi Form hiển thị xong
         private bool _autoStarted = false;
+        private bool _isStarted = false;
+        private bool _isStoppedByError = false;
+        private int _stt = 0;
 
-        // Cờ quản lý trạng thái vận hành của ứng dụng
-        private bool _isStarted = false;          // true = Hệ thống đang chạy nhận mã; false = Đang dừng/chờ
-        private bool _isStoppedByError = false;   // true = Đang bị tạm dừng do tem lỗi hoặc trùng mã
-        private int _stt = 0;                     // Số thứ tự tăng dần của danh sách tem trên lưới
-
-        // Mật khẩu các nút quan trọng
         private const string AdminActionPassword = "123456";
-
-        // Biến tự dộng khởi động app cùng Win
         private bool _suppressAutoStartEvent;
 
-        // Tên máy in nhãn Zebra mặc định trong hệ thống Windows (Control Panel -> Devices and Printers)
         private string _zebraPrinterName = "Zebra ZT411CNPriter";
-
-        // Cấu hình kết nối mặc định cho đầu đọc mã vạch Honeywell (chế độ Virtual COM)
         private const string DefaultScannerComPort = "COM3";
         private const int DefaultScannerBaudRate = 9600;
 
-        // Đối tượng điều khiển kết nối và nhận dữ liệu từ đầu đọc Honeywell qua SerialPort
         private readonly HoneywellComScanner _comScanner = new HoneywellComScanner();
-
-        // Bảng băm lưu vết các mã tem đã quét TRONG NGÀY HÔM NAY: Key = Mã định danh (CodeKey), Value = Bản ghi chi tiết
         private readonly Dictionary<string, ScanRecord> _scannedByCode = new Dictionary<string, ScanRecord>(StringComparer.OrdinalIgnoreCase);
-
-        // Danh sách các từ khóa đánh dấu tem phế phẩm / tem lỗi cần dừng máy khẩn cấp
-        private readonly string[] _errorMarkers = { "ERR", "ERROR", "NG", "FAIL", "BAD" };
-
-        // Danh sách dữ liệu hiển thị trên DataGridView, tự động đồng bộ khi thêm/xóa dòng
         private readonly BindingList<ScannedRow> _rows = new BindingList<ScannedRow>();
-
-        // Bộ đệm tích lũy ký tự khi máy quét hoạt động ở chế độ giả lập bàn phím (Keyboard Wedge / HID)
         private readonly StringBuilder _buffer = new StringBuilder();
 
-        // Timer giám sát thời gian chờ (Timeout): Quá số giây không thấy tem -> Báo động dừng máy
         private readonly Timer _timeoutTimer = new Timer();
-
-        // Timer chớp nháy màn hình giao diện khi phát hiện lỗi hoặc trùng tem
         private readonly Timer _alertBlinkTimer = new Timer();
 
-        // Cờ và biến lưu trạng thái màu sắc phục vụ hiệu ứng chớp nháy cảnh báo
         private bool _isAlertBlinking = false;
         private bool _blinkToggle = false;
         private Color _originalBackColor;
         private Color _originalGridBackColor;
         private int _alertBeepCounter = 0;
 
-        // Cấu hình giao diện người dùng (nạp/lưu từ ui_settings.ini)
         private UiPreferences _uiPrefs = new UiPreferences();
         private bool _showScanTimeColumn;
         private bool _suppressShowScanTimeEvent;
-
-        // Cấu hình ẩn/hiện cụm cài đặt thời gian delay (Label + NumericUpDown)
         private bool _showDelaySetting = true;
         private bool _suppressDelayEvent;
         private bool _suppressDelaySecondsEvent;
 
-        // Cấu hình quét mã trùng 100% quá 5 lần dừng luôn     
-        private const int MaxDuplicateSkipCount = 5; // Cho phép bỏ qua tối đa 5 lần lặp; lần thứ 6 (> 5) coi như trùng tem -> dừng
+        private const int MaxDuplicateSkipCount = 5;
         private readonly Dictionary<string, int> _duplicateCountByCode = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
-        // Cấu hình lưu lịch sử quét
         private static readonly string HistoryFolderC = @"C:\WFAAutoScanData";
         private static readonly string HistoryAllFileC = Path.Combine(HistoryFolderC, "history_all.txt");
         private string _currentDayKey = DateTime.Today.ToString("yyyyMMdd");
         private readonly List<HistoryItem> _allHistory = new List<HistoryItem>();
+
+        // Cấu hình thứ tự A001 -> Z999 & Nợ tem
+        private const int MaxCurrentDebtCount = 10;
+        private const int MaxDailyTotalDebtCount = 500;
+        private string _expectedCode = "A001";
+        private int _dailyDebtCount = 0;
+        private readonly Dictionary<string, ScannedRow> _pendingDebts = new Dictionary<string, ScannedRow>(StringComparer.OrdinalIgnoreCase);
 
         #endregion
 
@@ -105,34 +78,24 @@ namespace WFAAutoScanData
         public MainForm()
         {
             InitializeComponent();
-
-            // Cho phép Form bắt sự kiện bàn phím trước khi chuyển tới các Control con (phục vụ quét HID)
             KeyPreview = true;
 
-            // Lưu lại màu nền chuẩn ban đầu để khôi phục sau khi tắt báo động
             _originalBackColor = BackColor;
             _originalGridBackColor = dgvScanned.BackgroundColor;
 
-            // Cấu hình Timer chớp nháy cảnh báo (chu kỳ 350ms đổi màu một lần)
             _alertBlinkTimer.Interval = 350;
             _alertBlinkTimer.Tick += AlertBlinkTimer_Tick;
 
-            // Gán nguồn dữ liệu cho DataGridView và khởi tạo các cột hiển thị
             dgvScanned.DataSource = _rows;
             SetupGridColumns();
+            dgvScanned.CellFormatting += DgvScanned_CellFormatting;
 
-            // Gán load lịch sử (chỉ nạp đối chiếu mã trùng của hôm nay)
-            LoadHistoryFromC();
-
-            // Nạp danh sách máy in đã cài đặt trên máy tính vào ComboBox
             LoadPrinters();
             cmbPrinter.SelectedIndexChanged += CmbPrinter_SelectedIndexChanged;
 
-            // Đăng ký sự kiện nhận mã vạch và lỗi từ lớp điều khiển cổng COM máy quét
             _comScanner.BarcodeReceived += OnComBarcodeReceived;
             _comScanner.ScannerError += OnComScannerError;
 
-            // Cấu hình Timer Timeout theo giá trị NumericUpDown (giây -> mili-giây)
             _timeoutTimer.Interval = (int)numTimeoutSec.Value * 1000;
             _timeoutTimer.Tick += TimeoutTimer_Tick;
             numTimeoutSec.ValueChanged += (_, __) =>
@@ -141,7 +104,6 @@ namespace WFAAutoScanData
                 if (_isStarted && !_isStoppedByError) ResetTimer();
             };
 
-            // Đăng ký sự kiện phím và các nút bấm chức năng
             txtManualTest.KeyDown += TxtManualTest_KeyDown;
             btnStart.Click += (_, __) => StartScanning();
             btnResume.Click += (_, __) => ResumeAfterError();
@@ -151,36 +113,637 @@ namespace WFAAutoScanData
             btnExportExcelHistory.Click += (_, __) => ExportAllHistoryExcel();
             btnStop.Click += (_, __) => StopScanning();
 
+            var btnExportDebt = Controls.Find("btnExportDebt", true).FirstOrDefault() as Button;
+            if (btnExportDebt != null) btnExportDebt.Click += (_, __) => ExportPendingDebtExcel();
 
-            // Cho phép người dùng chuyển cổng COM linh hoạt khi đang chạy
             cboComPort.SelectedIndexChanged += CboComPort_SelectedIndexChanged;
             btnResume.Enabled = false;
 
-            // Khởi tạo link bản quyền ở chân Form và nạp danh sách cổng COM
             InitLicenseFooterLabel();
             LoadComPorts();
             _timeoutTimer.Stop();
 
-            // Nạp các tùy chọn cấu hình giao diện từ File / Registry
             InitAutoStartOption();
             InitShowScanTimeOption();
             InitDelayVisibilityOption();
             InitDelaySecondsOption();
+            InitStartCodeOption();
 
-            // Kiểm tra trạng thái bản quyền (kích hoạt nếu chưa hợp lệ)
+            LoadHistoryFromC();
+
             RefreshLicenseState(promptIfInvalid: true);
-
-            // Cập nhật trạng thái hiển thị của nút Bắt đầu theo cờ cấu hình
             ApplyStartButtonState();
 
-            // Gán sự kiện Form Shown để kích hoạt chế độ tự chạy (nếu được cấu hình)
             Shown -= Main_Shown_AutoStart;
             Shown += Main_Shown_AutoStart;
         }
 
         /// <summary>
-        /// Hàm ghi nối lịch sử vào ổ C, chỉ nạp lên DataGridView nếu thuộc ngày hôm nay
+        /// Nạp mã bắt đầu từ file ui_settings.ini và cấu hình nút Save (btnSaveStartCode) để lưu
         /// </summary>
+        /// <summary>
+        /// Nạp mã bắt đầu từ file ui_settings.ini và cấu hình Double Click để mở khóa sửa, nhấn Save để khóa lại
+        /// </summary>
+        private void InitStartCodeOption()
+        {
+           
+            _expectedCode = !string.IsNullOrWhiteSpace(_uiPrefs.StartLabelCode)
+                ? _uiPrefs.StartLabelCode.Trim().ToUpperInvariant()
+                : "A001";
+
+            if (txtStartCode != null)
+            {
+                txtStartCode.Text = _expectedCode;
+
+                // 1. KHÓA MẶC ĐỊNH ô nhập khi mở phần mềm để tránh công nhân gõ nhầm
+                txtStartCode.ReadOnly = true;
+
+                // 2. NHẤP ĐÚP CHUỘT (Double Click) vào ô nhập để mở khóa cho phép sửa đổi
+                txtStartCode.DoubleClick += (s, e) =>
+                {
+                    if (!ConfirmActionPassword("Sửa mã bắt đầu"))
+                    {
+                        txtManualTest.Focus();
+                        return;
+                    }
+                    txtStartCode.ReadOnly = false;
+                    txtStartCode.SelectAll(); // Bôi đen toàn bộ chữ để gõ đè cho nhanh
+                };
+            }
+
+            // 3. NHẤN NÚT SAVE (btnSaveStartCode) để kiểm tra, lưu file INI và KHÓA LẠI ô nhập
+            if (btnSaveStartCode != null)
+            {
+                btnSaveStartCode.Click += (s, e) =>
+                {
+                    if (txtStartCode == null) return;
+
+                    string input = txtStartCode.Text.Trim().ToUpperInvariant();
+
+                    // Kiểm tra định dạng mã tem có hợp lệ (vd: A001, B015...)
+                    if (BarcodeHelper.CodeToSequenceIndex(input) >= 0)
+                    {
+                        _expectedCode = input;
+                        _uiPrefs.StartLabelCode = input;
+
+                        // Lưu xuống file INI trên ổ C
+                        UiSettingsStore.Save(_uiPrefs, out string err);
+
+                        if (string.IsNullOrEmpty(err))
+                        {
+                            // 👉 KHÓA LẠI ô nhập sau khi lưu thành công
+                            txtStartCode.ReadOnly = true;
+
+                            MessageBox.Show(this,
+                                $"Đã lưu mã bắt đầu: {input}\nKể từ ca làm việc tiếp theo hệ thống sẽ tự động bắt đầu với mã này và ô nhập đã được khóa lại.",
+                                "Thành công",
+                                MessageBoxButtons.OK,
+                                MessageBoxIcon.Information);
+                        }
+                        else
+                        {
+                            MessageBox.Show(this, $"Lỗi ghi file cấu hình: {err}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
+                    }
+                    else
+                    {
+                        MessageBox.Show(this,
+                            "Mã bắt đầu không đúng định dạng cấu trúc!\nVí dụ đúng chuẩn: A001, A246, B002...",
+                            "Lỗi định dạng",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning);
+
+                        // Reset lại text về mã cũ
+                        txtStartCode.Text = _expectedCode;
+
+                        // 👉 KHÓA LẠI ô nhập về ReadOnly để bảo vệ dữ liệu
+                        txtStartCode.ReadOnly = true;
+                        txtStartCode.Focus();
+                    }
+                };
+            }
+        }
+
+
+        private void SetupGridColumns()
+        {
+            dgvScanned.AutoGenerateColumns = false;
+            dgvScanned.Columns.Clear();
+            dgvScanned.ColumnHeadersVisible = true;
+            dgvScanned.EnableHeadersVisualStyles = false;
+            dgvScanned.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
+            {
+                BackColor = Color.FromArgb(45, 52, 64),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
+            };
+
+            void AddCol(string prop, string header, int weight, int minWidth) =>
+                dgvScanned.Columns.Add(new DataGridViewTextBoxColumn
+                {
+                    DataPropertyName = prop,
+                    HeaderText = header,
+                    FillWeight = weight,
+                    MinimumWidth = minWidth
+                });
+
+            // 1. Cột STT
+            AddCol(nameof(ScannedRow.STT), "STT", 6, 45);
+
+            // 2. 👉 CỘT MÃ ĐƠN NẰM KẾ CỘT STT
+            AddCol(nameof(ScannedRow.MaDon), "Mã đơn", 12, 80);
+
+            // 3. Cột Thời gian (nếu bật)
+            if (_showScanTimeColumn)
+            {
+                AddCol(nameof(ScannedRow.ThoiGian), "Thời gian", 16, 130);
+                AddCol(nameof(ScannedRow.MaTem), "Mã tem", 56, 300);
+            }
+            else
+            {
+                AddCol(nameof(ScannedRow.MaTem), "Mã tem", 72, 360);
+            }
+
+            // 4. Cột Trạng thái
+            AddCol(nameof(ScannedRow.TrangThai), "Trạng thái", 10, 85);
+        }
+
+        private void DgvScanned_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.RowIndex >= _rows.Count) return;
+            var row = _rows[e.RowIndex];
+            if (row == null) return;
+
+            if (string.Equals(row.TrangThai, "Nợ tem", StringComparison.OrdinalIgnoreCase))
+            {
+                e.CellStyle.BackColor = Color.FromArgb(255, 243, 205);
+                e.CellStyle.ForeColor = Color.FromArgb(133, 100, 4);
+                e.CellStyle.Font = new Font(dgvScanned.Font, FontStyle.Bold);
+            }
+            else if (string.Equals(row.TrangThai, "Đã trả nợ", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(row.TrangThai, "TraNo_OK", StringComparison.OrdinalIgnoreCase))
+            {
+                e.CellStyle.BackColor = Color.FromArgb(235, 247, 238);
+                e.CellStyle.ForeColor = Color.FromArgb(30, 126, 52);
+                e.CellStyle.Font = new Font(dgvScanned.Font, FontStyle.Bold);
+            }
+        }
+
+        #endregion
+
+        #region 6. Xử Lý Luồng Quét & Logic So Khớp Mã & Nợ Tem
+
+        private void StartScanning()
+        {
+            if (!RefreshLicenseState(promptIfInvalid: true)) return;
+            if (_isStarted) return;
+
+            StopErrorVisualAndSoundAlert();
+
+            string comPort = GetSelectedComPort();
+            bool comOpened = false;
+
+            if (!string.IsNullOrWhiteSpace(comPort))
+            {
+                try
+                {
+                    _comScanner.Start(comPort, DefaultScannerBaudRate);
+                    comOpened = true;
+                }
+                catch
+                {
+                    comOpened = false;
+                }
+            }
+
+            _isStarted = true;
+            _isStoppedByError = false;
+            _buffer.Clear();
+
+            cboComPort.Enabled = true;
+            btnRefreshCom.Enabled = true;
+            btnResume.Enabled = false;
+
+            ApplyStartButtonState();
+
+            SetRunningStatus(comOpened
+                ? $"ĐANG CHẠY ({comPort}) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10"
+                : $"ĐANG CHẠY (chưa mở COM) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10");
+
+            ResetTimer();
+            txtManualTest.Clear();
+            txtManualTest.Focus();
+        }
+
+        private void HandleCode(string code)
+        {
+            if (!RefreshLicenseState(promptIfInvalid: false) || !_isStarted || _isStoppedByError) return;
+
+            // 1. Tự động chuyển ca khi qua ngày mới
+            string todayKey = DateTime.Today.ToString("yyyyMMdd");
+            if (!string.Equals(todayKey, _currentDayKey, StringComparison.Ordinal))
+            {
+                _currentDayKey = todayKey;
+                _expectedCode = !string.IsNullOrWhiteSpace(_uiPrefs.StartLabelCode) ? _uiPrefs.StartLabelCode : "A001";
+                _pendingDebts.Clear();
+                _dailyDebtCount = 0;
+                LoadHistoryFromC();
+            }
+
+            string trimmedCode = code?.Trim() ?? string.Empty;
+            DateTime now = DateTime.Now;
+
+            // 2. Kiểm tra tính hợp lệ cấu trúc tem
+            if (BarcodeHelper.IsInvalidLabel(trimmedCode))
+            {
+                _timeoutTimer.Stop();
+                string displayCode = string.IsNullOrEmpty(trimmedCode) ? "(RỖNG / MỜ)" : trimmedCode;
+                AddRow(now, displayCode, "Tem Mờ / Lỗi");
+                AppendHistoryC(displayCode, "loi_tem", addToTodayGrid: false);
+                StopWithError($"DỪNG — Tem mờ / sai cấu trúc / mã lỗi: {displayCode}");
+                return;
+            }
+
+            // 3. Tách mã đơn ngắn (A001-Z999) và mốc thời gian
+            string codeKey = BarcodeHelper.ExtractCodeKey(trimmedCode);
+            var (rawTimeKey, normTimeKey) = BarcodeHelper.ExtractTimeKeys(trimmedCode);
+
+            // 4. KIỂM TRA QUÉT TRẢ NỢ
+            if (!string.IsNullOrEmpty(codeKey) && _pendingDebts.TryGetValue(codeKey, out ScannedRow debtRow))
+            {
+                // A. Sửa trực tiếp trên dòng nợ của DataGridView
+                debtRow.ThoiGian = now.ToString("yyyy-MM-dd HH:mm:ss");
+                debtRow.MaDon = codeKey;
+                debtRow.MaTem = trimmedCode;
+                debtRow.TrangThai = "Đã trả nợ";
+
+                // B. Cập nhật đúng con tem nợ này trong danh sách _allHistory
+                var histItem = _allHistory.LastOrDefault(x =>
+                    string.Equals(x.DateKey, _currentDayKey, StringComparison.Ordinal) &&
+                    string.Equals(BarcodeHelper.ExtractCodeKey(x.Code), codeKey, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(x.Status, "no_tem", StringComparison.OrdinalIgnoreCase));
+
+                if (histItem != null)
+                {
+                    histItem.Code = trimmedCode;
+                    histItem.Status = "TraNo_OK";
+                }
+
+                // C. Ghi đè file ổ C để khi mở lại không bị nhân đôi dòng
+                SaveAllHistoryToDisk();
+
+                _pendingDebts.Remove(codeKey);
+                dgvScanned.Refresh();
+
+                _scannedByCode[codeKey] = new ScanRecord
+                {
+                    FullCode = trimmedCode,
+                    RawTimeKey = rawTimeKey,
+                    NormTimeKey = normTimeKey,
+                    FirstSeenAt = now
+                };
+
+                SetRunningStatus($"ĐÃ TRẢ NỢ TEM {codeKey}! (Còn nợ: {_pendingDebts.Count} tem) — Chờ mã: {_expectedCode}");
+                ResetTimer();
+                return;
+            }
+
+            // 5. KIỂM TRA TRÙNG MÃ TRONG NGÀY
+            if (!string.IsNullOrEmpty(codeKey) && _scannedByCode.TryGetValue(codeKey, out ScanRecord prevRecord))
+            {
+                bool isFullMatch = string.Equals(prevRecord.FullCode, trimmedCode, StringComparison.OrdinalIgnoreCase);
+                bool isSameRawTime = !string.IsNullOrEmpty(rawTimeKey) && string.Equals(prevRecord.RawTimeKey, rawTimeKey, StringComparison.OrdinalIgnoreCase);
+                bool isSameNormTime = !string.IsNullOrEmpty(normTimeKey) && string.Equals(prevRecord.NormTimeKey, normTimeKey, StringComparison.OrdinalIgnoreCase);
+
+                if (isFullMatch || isSameRawTime || isSameNormTime)
+                {
+                    int repeatCount = _duplicateCountByCode.TryGetValue(codeKey, out int c) ? c + 1 : 1;
+                    _duplicateCountByCode[codeKey] = repeatCount;
+
+                    if (repeatCount > MaxDuplicateSkipCount)
+                    {
+                        _timeoutTimer.Stop();
+                        StopWithError($"DỪNG — Mã {codeKey} quét lặp quá {MaxDuplicateSkipCount} lần (lần thứ {repeatCount})");
+                        return;
+                    }
+
+                    SetDuplicateStatus($"Quét lại lần {repeatCount}/{MaxDuplicateSkipCount} ({codeKey}) — bỏ qua không dừng");
+                    ResetTimer();
+                    return;
+                }
+
+                _timeoutTimer.Stop();
+                AddRow(now, trimmedCode, "Trùng Mã Trước");
+                AppendHistoryC(trimmedCode, "Trùng Mã Trước", addToTodayGrid: false);
+                StopWithError($"DỪNG — Trùng mã {codeKey} khác thời gian ({prevRecord.NormTimeKey} vs {normTimeKey})");
+                return;
+            }
+
+            // 6. KIỂM TRA THỨ TỰ TUẦN TỰ & NỢ TEM
+            int distance = BarcodeHelper.GetSequenceDistance(_expectedCode, codeKey);
+
+            if (distance < 0)
+            {
+                _timeoutTimer.Stop();
+                AddRow(now, trimmedCode, "Sai Thứ Tự");
+                StopWithError($"DỪNG — Sai thứ tự tem! Quét {codeKey} trong khi đang chờ {_expectedCode}");
+                return;
+            }
+
+            if (distance > 0)
+            {
+                int newDebtCount = distance;
+
+                if (_pendingDebts.Count + newDebtCount > MaxCurrentDebtCount)
+                {
+                    _timeoutTimer.Stop();
+                    AddRow(now, trimmedCode, $"Vượt Nợ ({_pendingDebts.Count + newDebtCount}/10)");
+                    StopWithError($"DỪNG — Nợ quá {MaxCurrentDebtCount} tem! (Đang nợ {_pendingDebts.Count}, nhảy cóc thêm {newDebtCount} tem)");
+                    return;
+                }
+
+                if (_dailyDebtCount + newDebtCount > MaxDailyTotalDebtCount)
+                {
+                    _timeoutTimer.Stop();
+                    AddRow(now, trimmedCode, "Vượt Nợ Ngày (>500)");
+                    StopWithError($"DỪNG — Tổng số tem nợ trong ngày vượt quá {MaxDailyTotalDebtCount} tem!");
+                    return;
+                }
+
+                string skipCode = _expectedCode;
+                for (int i = 0; i < distance; i++)
+                {
+                    _stt++;
+                    var debtRowItem = new ScannedRow
+                    {
+                        STT = _stt,
+                        MaDon = skipCode,
+                        ThoiGian = now.ToString("yyyy-MM-dd HH:mm:ss"),
+                        MaTem = skipCode,
+                        TrangThai = "Nợ tem"
+                    };
+
+                    _rows.Add(debtRowItem);
+                    _pendingDebts[skipCode] = debtRowItem;
+                    _dailyDebtCount++;
+
+                    AppendHistoryC(skipCode, "no_tem", addToTodayGrid: false);
+                    skipCode = BarcodeHelper.GetNextSequenceCode(skipCode);
+                }
+            }
+
+            // 7. GHI NHẬN TEM QUÉT THÀNH CÔNG (OK)
+            _stt++;
+            _rows.Add(new ScannedRow
+            {
+                STT = _stt,
+                MaDon = codeKey,
+                ThoiGian = now.ToString("yyyy-MM-dd HH:mm:ss"),
+                MaTem = trimmedCode,
+                TrangThai = "OK"
+            });
+
+            _scannedByCode[codeKey] = new ScanRecord
+            {
+                FullCode = trimmedCode,
+                RawTimeKey = rawTimeKey,
+                NormTimeKey = normTimeKey,
+                FirstSeenAt = now
+            };
+            _duplicateCountByCode[codeKey] = 0;
+
+            AppendHistoryC(trimmedCode, "ok", addToTodayGrid: false);
+
+            _expectedCode = BarcodeHelper.GetNextSequenceCode(codeKey);
+
+            if (dgvScanned.Rows.Count > 0)
+                dgvScanned.FirstDisplayedScrollingRowIndex = dgvScanned.Rows.Count - 1;
+
+            SetRunningStatus($"Đã quét #{_stt}: {codeKey} (OK) | Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10 (Tổng nợ ngày: {_dailyDebtCount}/500)");
+            ResetTimer();
+        }
+
+        private void StopScanning(string promptMessage = null)
+        {
+            _timeoutTimer.Stop();
+            StopErrorVisualAndSoundAlert();
+            _comScanner.Stop();
+
+            _isStarted = false;
+            _isStoppedByError = false;
+            _buffer.Clear();
+
+            if (cboComPort != null) cboComPort.Enabled = true;
+            if (btnRefreshCom != null) btnRefreshCom.Enabled = true;
+            if (btnResume != null) btnResume.Enabled = true;
+
+            ApplyStartButtonState();
+
+            string statusText = promptMessage ?? "ĐÃ DỪNG — Bấm 'Tiếp tục' để tiếp tục quét tem...";
+            SetWaitingStartStatus(statusText);
+
+            if (txtManualTest != null) txtManualTest.Focus();
+        }
+
+        private void ResumeAfterError()
+        {
+            StopErrorVisualAndSoundAlert();
+            _isStoppedByError = false;
+            _isStarted = true;
+            _buffer.Clear();
+            btnResume.Enabled = false;
+
+            string comPort = GetSelectedComPort();
+            bool comOpened = false;
+            if (!string.IsNullOrWhiteSpace(comPort))
+            {
+                try
+                {
+                    _comScanner.Start(comPort, DefaultScannerBaudRate);
+                    comOpened = true;
+                }
+                catch
+                {
+                    comOpened = false;
+                }
+            }
+
+            ApplyStartButtonState();
+            ResetTimer();
+            txtManualTest.Clear();
+            txtManualTest.Focus();
+
+            string targetPrinter = _zebraPrinterName;
+            if (!HasPhysicalPrinter(targetPrinter))
+            {
+                SetRunningStatus(comOpened
+                    ? $"ĐÃ TIẾP TỤC ({comPort}) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10"
+                    : $"ĐÃ TIẾP TỤC (chưa mở COM) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10");
+                return;
+            }
+
+            SetRunningStatus($"ĐÃ TIẾP TỤC — Đang mở lại Spooler [{targetPrinter}]...");
+            Task.Run(() => PrinterSpoolerControl.ResumePrinter(targetPrinter))
+                .ContinueWith(t =>
+                {
+                    if (IsDisposed || !IsHandleCreated) return;
+                    bool resumed = !t.IsFaulted && t.Result;
+                    BeginInvoke((Action)(() =>
+                    {
+                        if (_isStoppedByError) return;
+                        SetRunningStatus(resumed
+                            ? $"ĐÃ TIẾP TỤC ({comPort}) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10"
+                            : $"ĐÃ TIẾP TỤC ({comPort}) — Không mở được Spooler [{targetPrinter}].");
+                    }));
+                });
+        }
+
+        #endregion
+
+        #region 7. Cấu Hình Bảng Lưới & Thao Tác Dữ Liệu
+
+        private void AddRow(DateTime now, string code, string status)
+        {
+            _stt++;
+            string maDon = BarcodeHelper.ExtractCodeKey(code);
+            if (string.IsNullOrEmpty(maDon)) maDon = code;
+
+            _rows.Add(new ScannedRow
+            {
+                STT = _stt,
+                MaDon = maDon,
+                ThoiGian = now.ToString("yyyy-MM-dd HH:mm:ss"),
+                MaTem = code,
+                TrangThai = status
+            });
+
+            if (dgvScanned.Rows.Count > 0)
+                dgvScanned.FirstDisplayedScrollingRowIndex = dgvScanned.Rows.Count - 1;
+        }
+
+        private void ClearList()
+        {
+            if (!ConfirmActionPassword("Xóa danh sách"))
+            {
+                if (txtManualTest != null) txtManualTest.Focus();
+                return;
+            }
+
+            StopErrorVisualAndSoundAlert();
+            _comScanner.Stop();
+
+            LoadPrinters();
+            LoadComPorts();
+
+            _timeoutTimer.Stop();
+            _isStarted = false;
+            _isStoppedByError = false;
+            _buffer.Clear();
+            _rows.Clear();
+            _scannedByCode.Clear();
+            _duplicateCountByCode.Clear();
+            _pendingDebts.Clear();
+            _dailyDebtCount = 0;
+            _stt = 0;
+
+            _expectedCode = !string.IsNullOrWhiteSpace(_uiPrefs.StartLabelCode) ? _uiPrefs.StartLabelCode : "A001";
+
+            cboComPort.Enabled = true;
+            btnRefreshCom.Enabled = true;
+            btnResume.Enabled = false;
+
+            if (_requireManualStart)
+            {
+                ApplyStartButtonState();
+                SetWaitingStartStatus("Đã xóa danh sách — Bấm 'Bắt đầu' để chạy lại...");
+            }
+            else
+            {
+                StartScanning();
+            }
+
+            if (txtManualTest != null) txtManualTest.Focus();
+        }
+
+        private void LoadHistoryFromC()
+        {
+            _allHistory.Clear();
+            _rows.Clear();
+            _scannedByCode.Clear();
+            _duplicateCountByCode.Clear();
+            _pendingDebts.Clear();
+            _dailyDebtCount = 0;
+            _stt = 0;
+            _currentDayKey = DateTime.Today.ToString("yyyyMMdd");
+
+            if (!File.Exists(HistoryAllFileC)) return;
+
+            foreach (string line in File.ReadLines(HistoryAllFileC, Encoding.UTF8))
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                var parts = line.Split('|');
+                if (parts.Length < 3) continue;
+
+                var item = new HistoryItem { DateKey = parts[0]?.Trim(), Code = parts[1]?.Trim(), Status = parts[2]?.Trim() };
+                _allHistory.Add(item);
+
+                // CHỈ NẠP DỮ LIỆU ĐỐI CHIẾU TRÙNG CỦA HÔM NAY
+                if (string.Equals(item.DateKey, _currentDayKey, StringComparison.Ordinal))
+                {
+                    _stt++;
+
+                    string codeKey = BarcodeHelper.ExtractCodeKey(item.Code);
+                    if (string.IsNullOrEmpty(codeKey)) codeKey = item.Code;
+
+                    string displayStatus = item.Status;
+                    if (string.Equals(item.Status, "no_tem", StringComparison.OrdinalIgnoreCase)) displayStatus = "Nợ tem";
+                    else if (string.Equals(item.Status, "TraNo_OK", StringComparison.OrdinalIgnoreCase)) displayStatus = "Đã trả nợ";
+                    else if (string.Equals(item.Status, "ok", StringComparison.OrdinalIgnoreCase)) displayStatus = "OK";
+
+                    var rowItem = new ScannedRow
+                    {
+                        STT = _stt,
+                        MaDon = codeKey,
+                        MaTem = item.Code,
+                        TrangThai = displayStatus
+                    };
+                    _rows.Add(rowItem);
+
+                    string key = BarcodeHelper.ExtractCodeKey(item.Code);
+                    if (!string.IsNullOrEmpty(key))
+                    {
+                        if (string.Equals(item.Status, "no_tem", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _pendingDebts[key] = rowItem;
+                            _dailyDebtCount++;
+                        }
+                        else if (string.Equals(item.Status, "ok", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(item.Status, "TraNo_OK", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var (rawTime, normTime) = BarcodeHelper.ExtractTimeKeys(item.Code);
+                            _scannedByCode[key] = new ScanRecord
+                            {
+                                FullCode = item.Code,
+                                RawTimeKey = rawTime,
+                                NormTimeKey = normTime,
+                                FirstSeenAt = DateTime.Today
+                            };
+                        }
+                    }
+                }
+            }
+
+            if (_rows.Count > 0)
+            {
+                var lastRow = _rows.Last();
+                string lastCodeKey = lastRow.MaDon;
+                if (BarcodeHelper.CodeToSequenceIndex(lastCodeKey) >= 0)
+                {
+                    _expectedCode = BarcodeHelper.GetNextSequenceCode(lastCodeKey);
+                }
+            }
+        }
+
         private void AppendHistoryC(string code, string status, bool addToTodayGrid)
         {
             try
@@ -195,15 +758,396 @@ namespace WFAAutoScanData
                 if (addToTodayGrid && dayKey == _currentDayKey)
                 {
                     _stt++;
-                    _rows.Add(new ScannedRow { STT = _stt, MaTem = safeCode, TrangThai = safeStatus });
+                    string maDon = BarcodeHelper.ExtractCodeKey(safeCode);
+                    if (string.IsNullOrEmpty(maDon)) maDon = safeCode;
+                    _rows.Add(new ScannedRow { STT = _stt, MaDon = maDon, MaTem = safeCode, TrangThai = safeStatus });
                 }
             }
             catch { }
         }
 
-        /// <summary>
-        /// Hộp thoại xác thực mật khẩu trước khi thực hiện thao tác nhạy cảm
-        /// </summary>
+        private void SaveAllHistoryToDisk()
+        {
+            try
+            {
+                Directory.CreateDirectory(HistoryFolderC);
+                var lines = _allHistory.Select(x => $"{x.DateKey}|{x.Code}|{x.Status}");
+                File.WriteAllLines(HistoryAllFileC, lines, Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        #endregion
+
+        #region 9. Xuất Báo Cáo Excel
+
+        private void ExportPendingDebtExcel()
+        {
+            if (_pendingDebts.Count == 0)
+            {
+                MessageBox.Show(this, "Hiện tại không có tem nào đang nợ!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                txtManualTest?.Focus();
+                return;
+            }
+
+            using (var sfd = new SaveFileDialog
+            {
+                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+                FileName = $"DanhSachTemNo_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx"
+            })
+            {
+                if (sfd.ShowDialog(this) != DialogResult.OK)
+                {
+                    txtManualTest?.Focus();
+                    return;
+                }
+
+                using (var wb = new XLWorkbook())
+                {
+                    var ws = wb.Worksheets.Add("TemDangNo");
+
+                    ws.Cell(1, 1).Value = "STT";
+                    ws.Cell(1, 2).Value = "Mã tem nợ";
+                    ws.Cell(1, 3).Value = "Trạng thái";
+
+                    var header = ws.Range(1, 1, 1, 3);
+                    header.Style.Font.Bold = true;
+                    header.Style.Fill.BackgroundColor = XLColor.FromHtml("#C0392B");
+                    header.Style.Font.FontColor = XLColor.White;
+                    header.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    ws.Row(1).Height = 24;
+
+                    int r = 2;
+                    int stt = 1;
+                    foreach (var kvp in _pendingDebts)
+                    {
+                        ws.Cell(r, 1).Value = stt++;
+                        ws.Cell(r, 2).Value = kvp.Key;
+                        ws.Cell(r, 3).Value = "Đang nợ";
+
+                        ws.Cell(r, 3).Style.Font.Bold = true;
+                        ws.Cell(r, 3).Style.Font.FontColor = XLColor.FromHtml("#C0392B");
+
+                        if (r % 2 == 1)
+                            ws.Range(r, 1, r, 3).Style.Fill.BackgroundColor = XLColor.FromHtml("#FDEDEC");
+
+                        ws.Row(r).Height = 20;
+                        r++;
+                    }
+
+                    ws.Columns(1, 3).AdjustToContents();
+                    wb.SaveAs(sfd.FileName);
+                }
+
+                MessageBox.Show(this, $"Đã xuất danh sách {_pendingDebts.Count} tem đang nợ ra Excel!", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                txtManualTest?.Focus();
+            }
+        }
+
+        private void ExportExcel()
+        {
+            if (!ConfirmActionPassword("Xuất Excel"))
+            {
+                txtManualTest.Focus();
+                return;
+            }
+
+            string todayKey = DateTime.Today.ToString("yyyyMMdd");
+            string todayDisplay = DateTime.Today.ToString("dd/MM/yyyy");
+
+            var todayItems = (_allHistory ?? new List<HistoryItem>())
+                .Where(x => string.Equals(x.DateKey?.Trim(), todayKey, StringComparison.Ordinal))
+                .ToList();
+
+            bool useRowsFallback = todayItems.Count == 0 && _rows != null && _rows.Count > 0;
+            int totalCount = useRowsFallback ? _rows.Count : todayItems.Count;
+
+            if (totalCount == 0)
+            {
+                MessageBox.Show(this, "Chưa có dữ liệu của ngày hôm nay để xuất Excel.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                txtManualTest.Focus();
+                return;
+            }
+
+            using (var sfd = new SaveFileDialog
+            {
+                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+                FileName = $"DanhSachTem_{todayKey}_{DateTime.Now:HHmmss}.xlsx"
+            })
+            {
+                if (sfd.ShowDialog(this) != DialogResult.OK)
+                {
+                    txtManualTest.Focus();
+                    return;
+                }
+
+                using (var wb = new XLWorkbook())
+                {
+                    var ws = wb.Worksheets.Add("DanhSachMa");
+
+                    var headers = new List<string> { "Ngày", "STT", "Mã đơn" };
+                    if (_showScanTimeColumn) headers.Add("Thời gian");
+                    headers.Add("Mã tem");
+                    headers.Add("Trạng thái");
+
+                    int lastCol = headers.Count;
+                    int colNgay = 1;
+                    int colStt = 2;
+                    int colMaDon = 3;
+                    int colTime = _showScanTimeColumn ? 4 : -1;
+                    int colMaTem = _showScanTimeColumn ? 5 : 4;
+                    int colTrangThai = lastCol;
+
+                    for (int i = 0; i < headers.Count; i++)
+                        ws.Cell(1, i + 1).Value = headers[i];
+
+                    int lastRow = totalCount + 1;
+                    var table = ws.Range(1, 1, lastRow, lastCol);
+                    table.Style.Font.FontName = "Segoe UI";
+                    table.Style.Font.FontSize = 10;
+                    table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+
+                    var headerRange = ws.Range(1, 1, 1, lastCol);
+                    headerRange.Style.Font.Bold = true;
+                    headerRange.Style.Font.FontSize = 11;
+                    headerRange.Style.Font.FontColor = XLColor.White;
+                    headerRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E78");
+                    headerRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    ws.Row(1).Height = 24;
+
+                    for (int i = 0; i < totalCount; i++)
+                    {
+                        int r = i + 2;
+                        string code;
+                        string maDon;
+                        string status;
+                        string timeText = string.Empty;
+                        int sttValue = i + 1;
+
+                        if (useRowsFallback)
+                        {
+                            var row = _rows[i];
+                            sttValue = row.STT > 0 ? row.STT : i + 1;
+                            maDon = row.MaDon;
+                            timeText = _showScanTimeColumn ? (row.ThoiGian ?? string.Empty) : string.Empty;
+                            code = row.MaTem;
+                            status = row.TrangThai;
+                        }
+                        else
+                        {
+                            var item = todayItems[i];
+                            maDon = BarcodeHelper.ExtractCodeKey(item.Code);
+                            if (string.IsNullOrEmpty(maDon)) maDon = item.Code;
+
+                            code = item.Code;
+                            status = item.Status;
+
+                            if (string.Equals(status, "no_tem", StringComparison.OrdinalIgnoreCase)) status = "Nợ tem";
+                            else if (string.Equals(status, "TraNo_OK", StringComparison.OrdinalIgnoreCase)) status = "Đã trả nợ";
+                            else if (string.Equals(status, "ok", StringComparison.OrdinalIgnoreCase)) status = "OK";
+                        }
+
+                        ws.Cell(r, colNgay).Value = todayDisplay;
+                        ws.Cell(r, colStt).Value = sttValue;
+                        ws.Cell(r, colMaDon).Value = maDon;
+                        if (_showScanTimeColumn && colTime > 0)
+                            ws.Cell(r, colTime).Value = timeText;
+                        ws.Cell(r, colMaTem).Value = code;
+                        ws.Cell(r, colTrangThai).Value = status;
+                        ws.Row(r).Height = 20;
+
+                        if (i % 2 == 1)
+                            ws.Range(r, 1, r, lastCol).Style.Fill.BackgroundColor = XLColor.FromHtml("#F2F6FA");
+
+                        bool isOk = string.Equals(status?.Trim(), "OK", StringComparison.OrdinalIgnoreCase) ||
+                                    string.Equals(status?.Trim(), "Đã trả nợ", StringComparison.OrdinalIgnoreCase);
+                        var statusCell = ws.Cell(r, colTrangThai);
+                        statusCell.Style.Font.Bold = true;
+                        statusCell.Style.Font.FontColor = XLColor.FromHtml(isOk ? "#1E7E34" : "#C0392B");
+                    }
+
+                    ws.Range(2, colNgay, lastRow, colNgay).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    ws.Range(2, colStt, lastRow, colStt).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    ws.Range(2, colMaDon, lastRow, colMaDon).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+                    if (_showScanTimeColumn && colTime > 0)
+                        ws.Range(2, colTime, lastRow, colTime).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+                    ws.Range(2, colMaTem, lastRow, colMaTem).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
+                    ws.Range(2, colTrangThai, lastRow, colTrangThai).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+                    table.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                    table.Style.Border.OutsideBorderColor = XLColor.FromHtml("#BFBFBF");
+                    table.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+                    table.Style.Border.InsideBorderColor = XLColor.FromHtml("#D9D9D9");
+
+                    ws.Range(1, 1, lastRow, lastCol).SetAutoFilter();
+                    ws.SheetView.FreezeRows(1);
+                    ws.Columns(1, lastCol).AdjustToContents();
+
+                    foreach (var col in ws.Columns(1, lastCol))
+                        col.Width += 4;
+
+                    if (ws.Column(colMaTem).Width > 85)
+                    {
+                        ws.Column(colMaTem).Width = 85;
+                        ws.Column(colMaTem).Style.Alignment.WrapText = true;
+                    }
+
+                    wb.SaveAs(sfd.FileName);
+                }
+
+                MessageBox.Show(this, $"Xuất Excel ngày {todayDisplay} thành công!", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                txtManualTest.Focus();
+            }
+        }
+
+        private void ExportAllHistoryExcel()
+        {
+            DateTime fromDate = dtpFromDate != null ? dtpFromDate.Value.Date : DateTime.Today;
+            DateTime toDate = dtpToDate != null ? dtpToDate.Value.Date : DateTime.Today;
+            DateTime today = DateTime.Today;
+
+            if (toDate > today)
+            {
+                MessageBox.Show(this, $"Ngày kết thúc không được lớn hơn ngày hiện tại ({today:dd/MM/yyyy}).", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                dtpToDate?.Focus();
+                return;
+            }
+
+            if (fromDate > toDate)
+            {
+                MessageBox.Show(this, "Ngày bắt đầu (Từ ngày) không được lớn hơn ngày kết thúc (Đến ngày).", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                dtpFromDate?.Focus();
+                return;
+            }
+
+            string fromKey = fromDate.ToString("yyyyMMdd");
+            string toKey = toDate.ToString("yyyyMMdd");
+            string fromDisplay = fromDate.ToString("dd/MM/yyyy");
+            string toDisplay = toDate.ToString("dd/MM/yyyy");
+
+            if (!ConfirmActionPassword($"Xuất lịch sử từ {fromDisplay} đến {toDisplay}"))
+            {
+                txtManualTest?.Focus();
+                return;
+            }
+
+            var filteredHistory = (_allHistory ?? new List<HistoryItem>())
+                .Where(x =>
+                {
+                    if (string.IsNullOrWhiteSpace(x.DateKey)) return false;
+                    string key = x.DateKey.Trim();
+                    return string.CompareOrdinal(key, fromKey) >= 0 && string.CompareOrdinal(key, toKey) <= 0;
+                })
+                .OrderBy(x => x.DateKey)
+                .ToList();
+
+            if (filteredHistory.Count == 0)
+            {
+                MessageBox.Show(this, $"Không tìm thấy dữ liệu quét trong khoảng từ {fromDisplay} đến {toDisplay}.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                txtManualTest?.Focus();
+                return;
+            }
+
+            using (var sfd = new SaveFileDialog
+            {
+                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+                FileName = $"LichSuQuet_{fromKey}_{toKey}_{DateTime.Now:HHmmss}.xlsx"
+            })
+            {
+                if (sfd.ShowDialog(this) != DialogResult.OK)
+                {
+                    txtManualTest?.Focus();
+                    return;
+                }
+
+                using (var wb = new XLWorkbook())
+                {
+                    var ws = wb.Worksheets.Add("History");
+
+                    ws.Cell(1, 1).Value = "Ngày";
+                    ws.Cell(1, 2).Value = "Mã đơn";
+                    ws.Cell(1, 3).Value = "Mã tem";
+                    ws.Cell(1, 4).Value = "Trạng thái";
+
+                    var headerRange = ws.Range(1, 1, 1, 4);
+                    headerRange.Style.Font.Bold = true;
+                    headerRange.Style.Font.FontName = "Segoe UI";
+                    headerRange.Style.Font.FontSize = 11;
+                    headerRange.Style.Font.FontColor = XLColor.White;
+                    headerRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E78");
+                    headerRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    headerRange.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+                    ws.Row(1).Height = 24;
+
+                    int rowIdx = 2;
+                    foreach (var item in filteredHistory)
+                    {
+                        string maDon = BarcodeHelper.ExtractCodeKey(item.Code);
+                        if (string.IsNullOrEmpty(maDon)) maDon = item.Code;
+
+                        string statusText = item.Status;
+                        if (string.Equals(statusText, "no_tem", StringComparison.OrdinalIgnoreCase)) statusText = "Nợ tem";
+                        else if (string.Equals(statusText, "TraNo_OK", StringComparison.OrdinalIgnoreCase)) statusText = "Đã trả nợ";
+                        else if (string.Equals(statusText, "ok", StringComparison.OrdinalIgnoreCase)) statusText = "OK";
+
+                        ws.Cell(rowIdx, 1).Value = BarcodeHelper.FormatDateKeyForExcel(item.DateKey);
+                        ws.Cell(rowIdx, 2).Value = maDon;
+                        ws.Cell(rowIdx, 3).Value = item.Code;
+                        ws.Cell(rowIdx, 4).Value = statusText;
+
+                        bool isOk = string.Equals(item.Status?.Trim(), "ok", StringComparison.OrdinalIgnoreCase) ||
+                                    string.Equals(item.Status?.Trim(), "TraNo_OK", StringComparison.OrdinalIgnoreCase);
+
+                        var statusCell = ws.Cell(rowIdx, 4);
+                        statusCell.Style.Font.Bold = true;
+                        statusCell.Style.Font.FontColor = XLColor.FromHtml(isOk ? "#1E7E34" : "#C0392B");
+
+                        if (rowIdx % 2 == 1)
+                        {
+                            ws.Range(rowIdx, 1, rowIdx, 4).Style.Fill.BackgroundColor = XLColor.FromHtml("#F2F6FA");
+                        }
+
+                        ws.Row(rowIdx).Height = 20;
+                        rowIdx++;
+                    }
+
+                    int lastRow = Math.Max(1, rowIdx - 1);
+                    var table = ws.Range(1, 1, lastRow, 4);
+                    table.Style.Font.FontName = "Segoe UI";
+                    table.Style.Font.FontSize = 10;
+                    table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+
+                    ws.Range(2, 1, lastRow, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    ws.Range(2, 2, lastRow, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    ws.Range(2, 3, lastRow, 3).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
+                    ws.Range(2, 4, lastRow, 4).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+                    table.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                    table.Style.Border.OutsideBorderColor = XLColor.FromHtml("#BFBFBF");
+                    table.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+                    table.Style.Border.InsideBorderColor = XLColor.FromHtml("#D9D9D9");
+
+                    ws.SheetView.FreezeRows(1);
+                    ws.Range(1, 1, lastRow, 4).SetAutoFilter();
+                    ws.Columns(1, 4).AdjustToContents();
+
+                    foreach (var col in ws.Columns(1, 4))
+                        col.Width += 4;
+
+                    wb.SaveAs(sfd.FileName);
+                }
+
+                MessageBox.Show(this, $"Xuất Excel thành công!\nKhoảng: {fromDisplay} - {toDisplay}\nTổng cộng: {filteredHistory.Count} dòng.", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                txtManualTest?.Focus();
+            }
+        }
+
+        #endregion
+
+        #region Các Sự Kiện Giao Diện Khác & Báo Động
+
         private bool ConfirmActionPassword(string actionName)
         {
             using (var dlg = new Form
@@ -238,242 +1182,6 @@ namespace WFAAutoScanData
             }
         }
 
-        /// <summary>
-        /// Nạp lịch sử từ file ổ C: 
-        /// Toàn bộ file nạp vào _allHistory để phục vụ xuất Excel lịch sử,
-        /// nhưng CHỈ NẠP CÁC MÃ CỦA NGÀY HÔM NAY vào _scannedByCode và DataGridView!
-        /// </summary>
-        private void LoadHistoryFromC()
-        {
-            _allHistory.Clear();
-            _rows.Clear();
-            _scannedByCode.Clear();
-            _duplicateCountByCode.Clear();
-            _stt = 0;
-            _currentDayKey = DateTime.Today.ToString("yyyyMMdd");
-
-            if (!File.Exists(HistoryAllFileC)) return;
-
-            foreach (string line in File.ReadLines(HistoryAllFileC, Encoding.UTF8))
-            {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                var parts = line.Split('|');
-                if (parts.Length < 3) continue;
-
-                var item = new HistoryItem { DateKey = parts[0]?.Trim(), Code = parts[1]?.Trim(), Status = parts[2]?.Trim() };
-                _allHistory.Add(item);
-
-                // CHỈ NẠP DỮ LIỆU ĐỐI CHIẾU TRÙNG VÀ HIỂN THỊ NẾU LÀ NGÀY HÔM NAY
-                if (string.Equals(item.DateKey, _currentDayKey, StringComparison.Ordinal))
-                {
-                    // Nạp vào DataGridView hôm nay
-                    _stt++;
-                    _rows.Add(new ScannedRow { STT = _stt, MaTem = item.Code, TrangThai = item.Status });
-
-                    // Chỉ đưa các tem OK vào bộ nhớ kiểm tra trùng của ngày hôm nay
-                    if (string.Equals(item.Status, "ok", StringComparison.OrdinalIgnoreCase))
-                    {
-                        string codeKey = ExtractCodeKey(item.Code);
-                        if (!string.IsNullOrEmpty(codeKey))
-                        {
-                            var (rawTime, normTime) = ExtractTimeKeys(item.Code);
-                            _scannedByCode[codeKey] = new ScanRecord
-                            {
-                                FullCode = item.Code,
-                                RawTimeKey = rawTime,
-                                NormTimeKey = normTime,
-                                FirstSeenAt = DateTime.Today
-                            };
-                        }
-                    }
-                }
-            }
-        }
-
-        private static string FormatDateKeyForExcel(string dateKey)
-        {
-            if (string.IsNullOrWhiteSpace(dateKey)) return string.Empty;
-            string digitsOnly = dateKey.Trim();
-            if (DateTime.TryParseExact(
-                digitsOnly,
-                "yyyyMMdd",
-                System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.None,
-                out DateTime dt))
-            {
-                return dt.ToString("dd/MM/yyyy");
-            }
-            return digitsOnly;
-        }
-
-        /// <summary>
-        /// Xuất báo cáo Excel lịch sử theo khoảng thời gian từ Ngày A đến Ngày B (dtpFromDate -> dtpToDate)
-        /// Có ràng buộc: Ngày bắt đầu <= Ngày kết thúc và Ngày kết thúc <= Ngày hiện tại.
-        /// </summary>
-        private void ExportAllHistoryExcel()
-        {
-            // 1. Lấy khoảng ngày từ giao diện (dtpFromDate và dtpToDate)
-            DateTime fromDate = dtpFromDate != null ? dtpFromDate.Value.Date : DateTime.Today;
-            DateTime toDate = dtpToDate != null ? dtpToDate.Value.Date : DateTime.Today;
-            DateTime today = DateTime.Today;
-
-            // Ràng buộc 1: Ngày kết thúc không được lớn hơn ngày hiện tại
-            if (toDate > today)
-            {
-                MessageBox.Show(this,
-                    $"Ngày kết thúc không được lớn hơn ngày hiện tại ({today:dd/MM/yyyy}).",
-                    "Cảnh báo",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
-                dtpToDate?.Focus();
-                return;
-            }
-
-            // Ràng buộc 2: Ngày bắt đầu không được lớn hơn ngày kết thúc
-            if (fromDate > toDate)
-            {
-                MessageBox.Show(this,
-                    "Ngày bắt đầu (Từ ngày) không được lớn hơn ngày kết thúc (Đến ngày).",
-                    "Cảnh báo",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
-                dtpFromDate?.Focus();
-                return;
-            }
-
-            string fromKey = fromDate.ToString("yyyyMMdd");
-            string toKey = toDate.ToString("yyyyMMdd");
-
-            string fromDisplay = fromDate.ToString("dd/MM/yyyy");
-            string toDisplay = toDate.ToString("dd/MM/yyyy");
-
-            // 2. Xác nhận mật khẩu quản trị
-            if (!ConfirmActionPassword($"Xuất lịch sử từ {fromDisplay} đến {toDisplay}"))
-            {
-                txtManualTest?.Focus();
-                return;
-            }
-
-            // 3. Lọc danh sách lịch sử theo khoảng ngày (từ fromKey đến toKey)
-            var filteredHistory = (_allHistory ?? new List<HistoryItem>())
-                .Where(x =>
-                {
-                    if (string.IsNullOrWhiteSpace(x.DateKey)) return false;
-                    string key = x.DateKey.Trim();
-                    return string.CompareOrdinal(key, fromKey) >= 0 && string.CompareOrdinal(key, toKey) <= 0;
-                })
-                .OrderBy(x => x.DateKey) // Sắp xếp theo ngày tăng dần
-                .ToList();
-
-            if (filteredHistory.Count == 0)
-            {
-                MessageBox.Show(this,
-                    $"Không tìm thấy dữ liệu quét trong khoảng từ {fromDisplay} đến {toDisplay}.",
-                    "Thông báo",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
-                txtManualTest?.Focus();
-                return;
-            }
-
-            // 4. Mở hộp thoại lưu file Excel với tên gợi ý chứa khoảng thời gian
-            using (var sfd = new SaveFileDialog
-            {
-                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
-                FileName = $"LichSuQuet_{fromKey}_{toKey}_{DateTime.Now:HHmmss}.xlsx"
-            })
-            {
-                if (sfd.ShowDialog(this) != DialogResult.OK)
-                {
-                    txtManualTest?.Focus();
-                    return;
-                }
-
-                using (var wb = new XLWorkbook())
-                {
-                    var ws = wb.Worksheets.Add("History");
-
-                    // Tạo Header hàng 1: Ngày | Mã tem | Trạng thái
-                    ws.Cell(1, 1).Value = "Ngày";
-                    ws.Cell(1, 2).Value = "Mã tem";
-                    ws.Cell(1, 3).Value = "Trạng thái";
-
-                    var headerRange = ws.Range(1, 1, 1, 3);
-                    headerRange.Style.Font.Bold = true;
-                    headerRange.Style.Font.FontName = "Segoe UI";
-                    headerRange.Style.Font.FontSize = 11;
-                    headerRange.Style.Font.FontColor = XLColor.White;
-                    headerRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E78");
-                    headerRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    headerRange.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-                    ws.Row(1).Height = 24;
-
-                    // Ghi dữ liệu từng dòng
-                    int rowIdx = 2;
-                    foreach (var item in filteredHistory)
-                    {
-                        ws.Cell(rowIdx, 1).Value = FormatDateKeyForExcel(item.DateKey);
-                        ws.Cell(rowIdx, 2).Value = item.Code;
-                        ws.Cell(rowIdx, 3).Value = item.Status;
-
-                        // Tô màu trạng thái (OK: Xanh lá, Lỗi: Đỏ)
-                        bool isOk = string.Equals(item.Status?.Trim(), "ok", StringComparison.OrdinalIgnoreCase);
-                        var statusCell = ws.Cell(rowIdx, 3);
-                        statusCell.Style.Font.Bold = true;
-                        statusCell.Style.Font.FontColor = XLColor.FromHtml(isOk ? "#1E7E34" : "#C0392B");
-
-                        // Tô màu xen kẽ giữa các hàng (Zebra Striping)
-                        if (rowIdx % 2 == 1)
-                        {
-                            ws.Range(rowIdx, 1, rowIdx, 3).Style.Fill.BackgroundColor = XLColor.FromHtml("#F2F6FA");
-                        }
-
-                        ws.Row(rowIdx).Height = 20;
-                        rowIdx++;
-                    }
-
-                    // Kẻ khung viền, căn lề và định dạng bảng
-                    int lastRow = Math.Max(1, rowIdx - 1);
-                    var table = ws.Range(1, 1, lastRow, 3);
-                    table.Style.Font.FontName = "Segoe UI";
-                    table.Style.Font.FontSize = 10;
-                    table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-
-                    ws.Range(2, 1, lastRow, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    ws.Range(2, 2, lastRow, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
-                    ws.Range(2, 3, lastRow, 3).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-
-                    table.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
-                    table.Style.Border.OutsideBorderColor = XLColor.FromHtml("#BFBFBF");
-                    table.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
-                    table.Style.Border.InsideBorderColor = XLColor.FromHtml("#D9D9D9");
-
-                    // Bật AutoFilter và cố định hàng tiêu đề
-                    ws.SheetView.FreezeRows(1);
-                    ws.Range(1, 1, lastRow, 3).SetAutoFilter();
-                    ws.Columns(1, 3).AdjustToContents();
-
-                    foreach (var col in ws.Columns(1, 3))
-                        col.Width += 4;
-
-                    wb.SaveAs(sfd.FileName);
-                }
-
-                MessageBox.Show(this,
-                    $"Xuất Excel thành công!\nKhoảng thời gian: {fromDisplay} - {toDisplay}\nTổng cộng: {filteredHistory.Count} dòng.",
-                    "Hoàn tất",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
-
-                txtManualTest?.Focus();
-            }
-        }
-
-
-
-        /// <summary>
-        /// Áp dụng trạng thái Ẩn/Hiện và Bật/Tắt cho nút "Bắt đầu" dựa theo cấu hình _requireManualStart.
-        /// </summary>
         private void ApplyStartButtonState()
         {
             if (btnStart == null) return;
@@ -481,9 +1189,6 @@ namespace WFAAutoScanData
             btnStart.Enabled = _requireManualStart && !_isStarted;
         }
 
-        /// <summary>
-        /// Xử lý tự động chạy sau khi Form đã hiển thị lên màn hình.
-        /// </summary>
         private void Main_Shown_AutoStart(object sender, EventArgs e)
         {
             if (_autoStarted) return;
@@ -506,20 +1211,16 @@ namespace WFAAutoScanData
             }
         }
 
-        /// <summary>
-        /// Tự động ngắt kết nối cổng COM cũ và kết nối tới cổng COM mới khi người dùng thay đổi trên giao diện.
-        /// </summary>
         private void CboComPort_SelectedIndexChanged(object sender, EventArgs e)
         {
             if (!_isStarted || _isStoppedByError) return;
-
             string newPort = GetSelectedComPort();
             if (string.IsNullOrWhiteSpace(newPort)) return;
 
             try
             {
                 _comScanner.Start(newPort, DefaultScannerBaudRate);
-                SetRunningStatus($"ĐANG CHẠY ({newPort}) — Chờ mã từ máy quét...");
+                SetRunningStatus($"ĐANG CHẠY ({newPort}) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10");
             }
             catch (Exception ex)
             {
@@ -527,9 +1228,6 @@ namespace WFAAutoScanData
             }
         }
 
-        /// <summary>
-        /// Xử lý khi nhấn phím Enter trên ô nhập mã test thủ công.
-        /// </summary>
         private void TxtManualTest_KeyDown(object sender, KeyEventArgs e)
         {
             if (e.KeyCode != Keys.Enter) return;
@@ -544,21 +1242,18 @@ namespace WFAAutoScanData
             {
                 if (_requireManualStart)
                 {
-                    MessageBox.Show(this, "Hệ thống chưa bắt đầu. Vui lòng bấm nút 'Bắt đầu' trước khi quét hoặc nhập mã test.",
-                        "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(this, "Hệ thống chưa bắt đầu. Vui lòng bấm nút 'Bắt đầu' trước khi quét hoặc nhập mã test.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 else
                 {
-                    MessageBox.Show(this, "Hệ thống chưa sẵn sàng (vui lòng kiểm tra bản quyền hoặc cổng COM).",
-                        "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(this, "Hệ thống chưa sẵn sàng (vui lòng kiểm tra bản quyền hoặc cổng COM).", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
                 return;
             }
 
             if (_isStoppedByError)
             {
-                MessageBox.Show(this, "Hệ thống đang dừng do phát hiện tem lỗi hoặc trùng mã. Vui lòng xử lý và bấm 'Tiếp tục'.",
-                    "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, "Hệ thống đang dừng do phát hiện tem lỗi hoặc trùng mã. Vui lòng xử lý và bấm 'Tiếp tục'.", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -566,13 +1261,9 @@ namespace WFAAutoScanData
             HandleCode(code);
         }
 
-        /// <summary>
-        /// Nạp số giây delay từ _uiPrefs vào NumericUpDown và gán sự kiện lưu file.
-        /// </summary>
         private void InitDelaySecondsOption()
         {
             if (numTimeoutSec == null) return;
-
             if (numTimeoutSec.Maximum < _uiPrefs.DelaySeconds)
                 numTimeoutSec.Maximum = Math.Max(numTimeoutSec.Maximum, 100000);
 
@@ -586,9 +1277,6 @@ namespace WFAAutoScanData
             numTimeoutSec.ValueChanged += numTimeoutSec_ValueChanged;
         }
 
-        /// <summary>
-        /// Lưu số giây delay xuống file ui_settings.ini khi thay đổi giá trị.
-        /// </summary>
         private void numTimeoutSec_ValueChanged(object sender, EventArgs e)
         {
             if (_suppressDelaySecondsEvent || numTimeoutSec == null) return;
@@ -596,9 +1284,6 @@ namespace WFAAutoScanData
             UiSettingsStore.Save(_uiPrefs, out _);
         }
 
-        /// <summary>
-        /// Đọc cấu hình ẩn/hiện cột thời gian quét từ file ui_settings.ini và đồng bộ CheckBox.
-        /// </summary>
         private void InitShowScanTimeOption()
         {
             _uiPrefs = UiSettingsStore.Load();
@@ -614,9 +1299,6 @@ namespace WFAAutoScanData
             chkShowScanTime.CheckedChanged += chkShowScanTime_CheckedChanged;
         }
 
-        /// <summary>
-        /// Ghi cấu hình giao diện ra file ui_settings.ini.
-        /// </summary>
         private void PersistUiPrefs(string source)
         {
             UiSettingsStore.Save(_uiPrefs, out string err);
@@ -625,13 +1307,9 @@ namespace WFAAutoScanData
                 : $"[ERR {source}] {err}";
         }
 
-        /// <summary>
-        /// Xử lý khi người dùng thay đổi tùy chọn hiển thị cột thời gian.
-        /// </summary>
         private void chkShowScanTime_CheckedChanged(object sender, EventArgs e)
         {
             if (_suppressShowScanTimeEvent) return;
-
             _showScanTimeColumn = chkShowScanTime.Checked;
             _uiPrefs.ShowScanTime = _showScanTimeColumn;
             PersistUiPrefs("Scan");
@@ -640,9 +1318,6 @@ namespace WFAAutoScanData
             dgvScanned.Refresh();
         }
 
-        /// <summary>
-        /// Khởi tạo trạng thái ẩn/hiện cụm cài đặt delay (lblTimeout, numTimeoutSec).
-        /// </summary>
         private void InitDelayVisibilityOption()
         {
             _showDelaySetting = _uiPrefs.ShowDelaySetting;
@@ -659,9 +1334,6 @@ namespace WFAAutoScanData
             SetDelayControlsVisible(_showDelaySetting, saveToDisk: false);
         }
 
-        /// <summary>
-        /// Cập nhật hiển thị cụm điều khiển delay và lưu cấu hình nếu cần.
-        /// </summary>
         private void SetDelayControlsVisible(bool visible, bool saveToDisk = true)
         {
             _showDelaySetting = visible;
@@ -680,9 +1352,6 @@ namespace WFAAutoScanData
             if (saveToDisk) PersistUiPrefs("Delay");
         }
 
-        /// <summary>
-        /// Xử lý khi người dùng tick chọn ẩn/hiện cụm cài đặt delay.
-        /// </summary>
         private void chkEnableDelay_CheckedChanged(object sender, EventArgs e)
         {
             if (_suppressDelayEvent) return;
@@ -690,13 +1359,9 @@ namespace WFAAutoScanData
             SetDelayControlsVisible(showDelay, saveToDisk: true);
         }
 
-        /// <summary>
-        /// Đọc trạng thái tự khởi động cùng Windows từ Registry và đồng bộ lên CheckBox.
-        /// </summary>
         private void InitAutoStartOption()
         {
             if (chkAutoStart == null) return;
-
             _suppressAutoStartEvent = true;
             chkAutoStart.Checked = StartupManager.IsEnabled();
             _suppressAutoStartEvent = false;
@@ -705,9 +1370,6 @@ namespace WFAAutoScanData
             chkAutoStart.CheckedChanged += chkAutoStart_CheckedChanged;
         }
 
-        /// <summary>
-        /// Cập nhật cấu hình tự khởi động cùng Windows vào Registry.
-        /// </summary>
         private void chkAutoStart_CheckedChanged(object sender, EventArgs e)
         {
             if (_suppressAutoStartEvent) return;
@@ -719,8 +1381,7 @@ namespace WFAAutoScanData
                 chkAutoStart.Checked = !enable;
                 _suppressAutoStartEvent = false;
 
-                MessageBox.Show(this, $"Không cập nhật được tự khởi động: {error}", "Lỗi",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, $"Không cập nhật được tự khởi động: {error}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -733,10 +1394,6 @@ namespace WFAAutoScanData
             public string DisplayName { get; set; }
             public override string ToString() => DisplayName;
         }
-
-        #endregion
-
-        #region 3. Quản Lý Bản Quyền (License Offline)
 
         private string PromptLicenseKey(string reason, string machineId)
         {
@@ -801,7 +1458,6 @@ namespace WFAAutoScanData
                     else
                     {
                         SetWaitingStartStatus($"SẴN SÀNG — {msg}");
-
                         if (IsHandleCreated)
                         {
                             BeginInvoke((Action)(() =>
@@ -903,10 +1559,6 @@ namespace WFAAutoScanData
                 MessageBox.Show(this, okMsg, "Key không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
-
-        #endregion
-
-        #region 4. Quản Lý Thiết Bị (Cổng COM & Máy In)
 
         private string GetSelectedComPort()
         {
@@ -1022,235 +1674,6 @@ namespace WFAAutoScanData
             !string.IsNullOrWhiteSpace(printerName) &&
             !string.Equals(printerName, "Microsoft Print to PDF", StringComparison.OrdinalIgnoreCase);
 
-        #endregion
-
-        #region 5. Giải Mã Chuỗi Thời Gian & Phân Tích Mã Tem
-
-        private static readonly Dictionary<char, int> QrDateMonthMap = new Dictionary<char, int>
-        {
-            { '1', 1 }, { '2', 2 }, { '3', 3 }, { '4', 4 }, { '5', 5 },
-            { '6', 6 }, { '7', 7 }, { '8', 8 }, { '9', 9 },
-            { 'A', 10 }, { 'B', 11 }, { 'C', 12 }, { 'D', 13 }, { 'E', 14 },
-            { 'F', 15 }, { 'G', 16 }, { 'H', 17 }, { 'J', 18 }, { 'K', 19 },
-            { 'L', 20 }, { 'M', 21 }, { 'N', 22 }, { 'P', 23 }, { 'R', 24 },
-            { 'S', 25 }, { 'T', 26 }, { 'V', 27 }, { 'W', 28 }, { 'X', 29 },
-            { 'Y', 30 }, { 'Z', 31 }
-        };
-
-        private string DecodeSingleTimePart(string rawPart)
-        {
-            if (string.IsNullOrWhiteSpace(rawPart)) return string.Empty;
-            string s = rawPart.Trim().ToUpperInvariant();
-
-            if (s.Length >= 14 && DateTime.TryParseExact(s.Substring(0, 14), "yyyyMMddHHmmss",
-                null, System.Globalization.DateTimeStyles.None, out DateTime dt14))
-            {
-                return dt14.ToString("yyyy-MM-dd HH:mm:ss");
-            }
-
-            if (s.Length >= 12 &&
-                int.TryParse(s.Substring(0, 4), out int y) &&
-                QrDateMonthMap.TryGetValue(s[4], out int m) &&
-                QrDateMonthMap.TryGetValue(s[5], out int d) &&
-                int.TryParse(s.Substring(6, 2), out int hh) && hh < 24 &&
-                int.TryParse(s.Substring(8, 2), out int mm) && mm < 60 &&
-                int.TryParse(s.Substring(10, 2), out int ss) && ss < 60)
-            {
-                try { return new DateTime(y, m, d, hh, mm, ss).ToString("yyyy-MM-dd HH:mm:ss"); } catch { }
-            }
-
-            return s;
-        }
-
-        private (string RawKey, string NormalizedKey) ExtractTimeKeys(string trimmedCode)
-        {
-            if (string.IsNullOrWhiteSpace(trimmedCode)) return (string.Empty, string.Empty);
-
-            var parts = trimmedCode.Split('/')
-                                   .Skip(1)
-                                   .Select(p => p.Trim().ToUpperInvariant())
-                                   .Where(p => !string.IsNullOrEmpty(p))
-                                   .Take(2)
-                                   .ToList();
-
-            if (parts.Count == 0) return (string.Empty, string.Empty);
-
-            string rawFormatted = string.Join(" -> ", parts);
-            string normFormatted = parts.Count == 2
-                ? $"{DecodeSingleTimePart(parts[0])} -> {DecodeSingleTimePart(parts[1])}"
-                : DecodeSingleTimePart(parts[0]);
-
-            return (rawFormatted, normFormatted);
-        }
-
-        private string ExtractCodeKey(string trimmedCode)
-        {
-            if (string.IsNullOrWhiteSpace(trimmedCode)) return string.Empty;
-            string head = trimmedCode.Split('/')[0].Trim().ToUpperInvariant();
-            int qrIdx = head.IndexOf("QRVNL", StringComparison.OrdinalIgnoreCase);
-            return qrIdx >= 4 ? head.Substring(qrIdx - 4, 4) : head;
-        }
-
-        private bool IsErrorCode(string code)
-        {
-            if (string.IsNullOrWhiteSpace(code)) return true;
-            string u = code.Trim().ToUpperInvariant();
-            return _errorMarkers.Any(m => u.StartsWith(m + "_") || u.StartsWith(m + "-") || u == m);
-        }
-
-        private bool IsInvalidLabel(string code)
-        {
-            if (string.IsNullOrWhiteSpace(code)) return true;
-            string trimmed = code.Trim();
-
-            if (IsErrorCode(trimmed)) return true;
-
-            int slashCount = trimmed.Count(c => c == '/');
-            bool isFmt1 = slashCount == 3 && trimmed.Length >= 50;
-            bool isFmt2 = slashCount == 7 && trimmed.Length >= 100;
-
-            if (!isFmt1 && !isFmt2) return true;
-
-            if (isFmt2)
-            {
-                string u = trimmed.ToUpperInvariant();
-                if (u.Contains("-NG") || u.Contains("/NG") || u.Contains("-FAIL") || u.Contains("-ERR") || u.Contains("-BAD"))
-                    return true;
-            }
-
-            return false;
-        }
-
-        #endregion
-
-        #region 6. Xử Lý Luồng Quét & Logic So Khớp Mã
-
-        private void StartScanning()
-        {
-            if (!RefreshLicenseState(promptIfInvalid: true)) return;
-            if (_isStarted) return;
-
-            StopErrorVisualAndSoundAlert();
-
-            string comPort = GetSelectedComPort();
-            bool comOpened = false;
-
-            if (!string.IsNullOrWhiteSpace(comPort))
-            {
-                try
-                {
-                    _comScanner.Start(comPort, DefaultScannerBaudRate);
-                    comOpened = true;
-                }
-                catch
-                {
-                    comOpened = false;
-                }
-            }
-
-            _isStarted = true;
-            _isStoppedByError = false;
-            _buffer.Clear();
-
-            cboComPort.Enabled = true;
-            btnRefreshCom.Enabled = true;
-            btnResume.Enabled = false;
-
-            ApplyStartButtonState();
-
-            SetRunningStatus(comOpened
-                ? $"ĐANG CHẠY ({comPort}) — Chờ mã từ máy quét..."
-                : "ĐANG CHẠY (chưa mở COM / kiểm tra kết nối) — Quét phím hoặc nhập ô test...");
-
-            ResetTimer();
-            txtManualTest.Clear();
-            txtManualTest.Focus();
-        }
-
-        private void HandleCode(string code)
-        {
-            if (!RefreshLicenseState(promptIfInvalid: false) || !_isStarted || _isStoppedByError) return;
-
-            // Nếu qua ngày mới -> tự động tải lại để xóa sạch bộ nhớ đối chiếu của ngày cũ
-            string todayKey = DateTime.Today.ToString("yyyyMMdd");
-            if (!string.Equals(todayKey, _currentDayKey, StringComparison.Ordinal))
-            {
-                LoadHistoryFromC();
-            }
-
-            string trimmedCode = code?.Trim() ?? string.Empty;
-            DateTime now = DateTime.Now;
-
-            // 1. Kiểm tra cấu trúc tem / tem mờ / mã lỗi
-            if (IsInvalidLabel(trimmedCode))
-            {
-                _timeoutTimer.Stop();
-                string displayCode = string.IsNullOrEmpty(trimmedCode) ? "(RỖNG / MỜ)" : trimmedCode;
-                AddRow(now, displayCode, "Tem Mờ / Lỗi");
-                AppendHistoryC(displayCode, "loi_tem", addToTodayGrid: false);
-                StopWithError($"DỪNG — Tem mờ / sai cấu trúc / mã lỗi: {displayCode}");
-                return;
-            }
-
-            // 2. Trích xuất khóa định danh chính và khóa thời gian
-            string codeKey = ExtractCodeKey(trimmedCode);
-            var (rawTimeKey, normTimeKey) = ExtractTimeKeys(trimmedCode);
-
-            // 3. Kiểm tra trùng mã trong ngày hôm nay
-            if (!string.IsNullOrEmpty(codeKey) && _scannedByCode.TryGetValue(codeKey, out ScanRecord prevRecord))
-            {
-                // Trường hợp 3a: Quét lại chính xác tem vừa quét trong ngày
-                bool isFullMatch = string.Equals(prevRecord.FullCode, trimmedCode, StringComparison.OrdinalIgnoreCase);
-                bool isSameRawTime = !string.IsNullOrEmpty(rawTimeKey) && string.Equals(prevRecord.RawTimeKey, rawTimeKey, StringComparison.OrdinalIgnoreCase);
-                bool isSameNormTime = !string.IsNullOrEmpty(normTimeKey) && string.Equals(prevRecord.NormTimeKey, normTimeKey, StringComparison.OrdinalIgnoreCase);
-
-                if (isFullMatch || isSameRawTime || isSameNormTime)
-                {
-                    int repeatCount = _duplicateCountByCode.TryGetValue(codeKey, out int c) ? c + 1 : 1;
-                    _duplicateCountByCode[codeKey] = repeatCount;
-
-                    // Lặp quá 5 lần (từ lần thứ 6 trở đi) -> DỪNG MÁY, coi như trùng tem
-                    if (repeatCount > MaxDuplicateSkipCount)
-                    {
-                        _timeoutTimer.Stop();
-                        StopWithError($"DỪNG — Mã {codeKey} quét lặp quá {MaxDuplicateSkipCount} lần (lần thứ {repeatCount})");
-                        return;
-                    }
-
-                    // Từ lần 1 đến lần 5: bỏ qua không thêm dòng / không dừng
-                    SetDuplicateStatus($"Quét lại lần {repeatCount}/{MaxDuplicateSkipCount} ({codeKey}) — bỏ qua không thêm dòng / không dừng");
-                    ResetTimer();
-                    return;
-                }
-
-                // Trường hợp 3b: CÙNG MÃ ĐỊNH DANH NHƯNG KHÁC THỜI GIAN TRONG NGÀY -> Trùng mã / dán đè tem -> DỪNG MÁY!
-                _timeoutTimer.Stop();
-                AddRow(now, trimmedCode, "Trùng Mã Trước");
-                AppendHistoryC(trimmedCode, "Trùng Mã Trước", addToTodayGrid: false);
-                StopWithError($"DỪNG — Trùng mã {codeKey} khác thời gian ({prevRecord.NormTimeKey} vs {normTimeKey})");
-                return;
-            }
-
-            // 4. Nếu là tem mới hợp lệ trong ngày -> Lưu vào bộ nhớ theo dõi
-            if (!string.IsNullOrEmpty(codeKey))
-            {
-                _scannedByCode[codeKey] = new ScanRecord
-                {
-                    FullCode = trimmedCode,
-                    RawTimeKey = rawTimeKey,
-                    NormTimeKey = normTimeKey,
-                    FirstSeenAt = now
-                };
-                _duplicateCountByCode[codeKey] = 0;
-            }
-
-            // 5. Thêm dòng trạng thái OK lên bảng, ghi lịch sử ổ C và làm mới Timer
-            AddRow(now, trimmedCode, "OK");
-            AppendHistoryC(trimmedCode, "ok", addToTodayGrid: false);
-            SetRunningStatus($"Đã quét #{_stt}: {trimmedCode} ({now:HH:mm:ss})");
-            ResetTimer();
-        }
-
         private void OnComBarcodeReceived(string barcode)
         {
             if (IsDisposed || !IsHandleCreated) return;
@@ -1312,62 +1735,6 @@ namespace WFAAutoScanData
             _timeoutTimer.Start();
         }
 
-        #endregion
-
-        #region 7. Cấu Hình Bảng Lưới & Thao Tác Dữ Liệu
-
-        private void SetupGridColumns()
-        {
-            dgvScanned.AutoGenerateColumns = false;
-            dgvScanned.Columns.Clear();
-            dgvScanned.ColumnHeadersVisible = true;
-            dgvScanned.EnableHeadersVisualStyles = false;
-            dgvScanned.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
-            {
-                BackColor = Color.FromArgb(45, 52, 64),
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
-            };
-
-            void AddCol(string prop, string header, int weight, int minWidth) =>
-                dgvScanned.Columns.Add(new DataGridViewTextBoxColumn
-                {
-                    DataPropertyName = prop,
-                    HeaderText = header,
-                    FillWeight = weight,
-                    MinimumWidth = minWidth
-                });
-
-            AddCol(nameof(ScannedRow.STT), "STT", 8, 50);
-
-            if (_showScanTimeColumn)
-            {
-                AddCol(nameof(ScannedRow.ThoiGian), "Thời gian", 17, 135);
-                AddCol(nameof(ScannedRow.MaTem), "Mã tem", 65, 360);
-            }
-            else
-            {
-                AddCol(nameof(ScannedRow.MaTem), "Mã tem", 82, 360);
-            }
-
-            AddCol(nameof(ScannedRow.TrangThai), "Trạng thái", 10, 85);
-        }
-
-        private void AddRow(DateTime now, string code, string status)
-        {
-            _stt++;
-            _rows.Add(new ScannedRow
-            {
-                STT = _stt,
-                ThoiGian = now.ToString("yyyy-MM-dd HH:mm:ss"),
-                MaTem = code,
-                TrangThai = status
-            });
-
-            if (dgvScanned.Rows.Count > 0)
-                dgvScanned.FirstDisplayedScrollingRowIndex = dgvScanned.Rows.Count - 1;
-        }
-
         private void SetWaitingStartStatus(string message)
         {
             lblStatus.BackColor = Color.DimGray;
@@ -1390,50 +1757,6 @@ namespace WFAAutoScanData
             lblStatus.ForeColor = Color.Black;
             lblStatus.Text = message;
         }
-
-        private void ClearList()
-        {
-            if (!ConfirmActionPassword("Xóa danh sách"))
-            {
-                if (txtManualTest != null) txtManualTest.Focus();
-                return;
-            }
-
-            StopErrorVisualAndSoundAlert();
-            _comScanner.Stop();
-
-            LoadPrinters();
-            LoadComPorts();
-
-            _timeoutTimer.Stop();
-            _isStarted = false;
-            _isStoppedByError = false;
-            _buffer.Clear();
-            _rows.Clear();
-            _scannedByCode.Clear();
-            _duplicateCountByCode.Clear();
-            _stt = 0;
-
-            cboComPort.Enabled = true;
-            btnRefreshCom.Enabled = true;
-            btnResume.Enabled = false;
-
-            if (_requireManualStart)
-            {
-                ApplyStartButtonState();
-                SetWaitingStartStatus("Đã xóa danh sách — Bấm 'Bắt đầu' để chạy lại...");
-            }
-            else
-            {
-                StartScanning();
-            }
-
-            if (txtManualTest != null) txtManualTest.Focus();
-        }
-
-        #endregion
-
-        #region 8. Cảnh Báo Lỗi, Âm Thanh & Điều Khiển Máy In Spooler
 
         private void SetControlsColor(Control parent, Color foreColor, Color? panelBack = null)
         {
@@ -1557,251 +1880,6 @@ namespace WFAAutoScanData
                     }));
                 });
         }
-        /// <summary>
-        /// Chủ động dừng phiên quét tem: Đóng kết nối cổng COM, dừng Timer và đưa giao diện về trạng thái chờ.
-        /// </summary>
-        /// <param name="promptMessage">Thông điệp hiển thị trên thanh trạng thái (tuỳ chọn).</param>
-        private void StopScanning(string promptMessage = null)
-        {
-            // 1. Tắt các Timer giám sát và âm thanh/chớp nháy cảnh báo (nếu có)
-            _timeoutTimer.Stop();
-            StopErrorVisualAndSoundAlert();
-
-            // 2. Ngắt kết nối và giải phóng tài nguyên cổng COM máy quét
-            _comScanner.Stop();
-
-            // 3. Cập nhật các cờ trạng thái
-            _isStarted = false;
-            _isStoppedByError = false;
-            _buffer.Clear();
-
-            // 4. Cập nhật trạng thái các nút và điều khiển trên giao diện
-            if (cboComPort != null) cboComPort.Enabled = true;
-            if (btnRefreshCom != null) btnRefreshCom.Enabled = true;
-            if (btnResume != null) btnResume.Enabled =true;
-
-            // Hiển thị lại nút "Bắt đầu" nếu chế độ _requireManualStart đang bật
-            ApplyStartButtonState();
-
-            // 5. Cập nhật thanh trạng thái giao diện
-            string statusText = promptMessage ?? "ĐÃ DỪNG — Bấm 'Tiếp tục' để tiếp tục quét tem...";
-            SetWaitingStartStatus(statusText);
-
-            // Đưa con trỏ chuột về ô test
-            if (txtManualTest != null) txtManualTest.Focus();
-        }
-
-        /// <summary>
-        /// Tiếp tục chạy sau khi công nhân đã xử lý xong lỗi hoặc sau khi bấm nút Dừng
-        /// </summary>
-        private void ResumeAfterError()
-        {
-            StopErrorVisualAndSoundAlert();
-            _isStoppedByError = false;
-            _isStarted = true; // Đặt lại trạng thái đang chạy
-            _buffer.Clear();
-            btnResume.Enabled = false;
-
-            // 1. KẾT NỐI LẠI MÁY QUÉT HONEYWELL QUA CỔNG COM (nếu trước đó đã bị Stop)
-            string comPort = GetSelectedComPort();
-            bool comOpened = false;
-            if (!string.IsNullOrWhiteSpace(comPort))
-            {
-                try
-                {
-                    _comScanner.Start(comPort, DefaultScannerBaudRate);
-                    comOpened = true;
-                }
-                catch
-                {
-                    comOpened = false;
-                }
-            }
-
-            // Cập nhật lại nút Bắt đầu (đang chạy thì ẩn/khóa nút Bắt đầu)
-            ApplyStartButtonState();
-
-            ResetTimer();
-            txtManualTest.Clear();
-            txtManualTest.Focus();
-
-            string targetPrinter = _zebraPrinterName;
-            if (!HasPhysicalPrinter(targetPrinter))
-            {
-                SetRunningStatus(comOpened
-                    ? $"ĐÃ TIẾP TỤC ({comPort}) — Đang chờ mã kế tiếp..."
-                    : "ĐÃ TIẾP TỤC (chưa mở COM) — Quét phím hoặc nhập ô test...");
-                return;
-            }
-
-            // 2. Mở lại hàng đợi in để máy Zebra tiếp tục in nhãn
-            SetRunningStatus($"ĐÃ TIẾP TỤC — Đang mở lại Spooler [{targetPrinter}]...");
-            Task.Run(() => PrinterSpoolerControl.ResumePrinter(targetPrinter))
-                .ContinueWith(t =>
-                {
-                    if (IsDisposed || !IsHandleCreated) return;
-                    bool resumed = !t.IsFaulted && t.Result;
-                    BeginInvoke((Action)(() =>
-                    {
-                        if (_isStoppedByError) return;
-                        SetRunningStatus(resumed
-                            ? $"ĐÃ TIẾP TỤC ({comPort}) — Đã mở lại Spooler [{targetPrinter}], chờ mã kế tiếp..."
-                            : $"ĐÃ TIẾP TỤC ({comPort}) — Chờ mã kế tiếp (không mở được Spooler [{targetPrinter}]).");
-                    }));
-                });
-        }
-
-
-        #endregion
-
-        #region 9. Xuất Báo Cáo Excel (ClosedXML)
-
-        private void ExportExcel()
-        {
-            if (!ConfirmActionPassword("Xuất Excel"))
-            {
-                txtManualTest.Focus();
-                return;
-            }
-
-            string todayKey = DateTime.Today.ToString("yyyyMMdd");
-            string todayDisplay = DateTime.Today.ToString("dd/MM/yyyy");
-
-            var todayItems = (_allHistory ?? new List<HistoryItem>())
-                .Where(x => string.Equals(x.DateKey?.Trim(), todayKey, StringComparison.Ordinal))
-                .ToList();
-
-            bool useRowsFallback = todayItems.Count == 0 && _rows != null && _rows.Count > 0;
-            int totalCount = useRowsFallback ? _rows.Count : todayItems.Count;
-
-            if (totalCount == 0)
-            {
-                MessageBox.Show(this, "Chưa có dữ liệu của ngày hôm nay để xuất Excel.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                txtManualTest.Focus();
-                return;
-            }
-
-            using (var sfd = new SaveFileDialog
-            {
-                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
-                FileName = $"DanhSachTem_{todayKey}_{DateTime.Now:HHmmss}.xlsx"
-            })
-            {
-                if (sfd.ShowDialog(this) != DialogResult.OK)
-                {
-                    txtManualTest.Focus();
-                    return;
-                }
-
-                using (var wb = new XLWorkbook())
-                {
-                    var ws = wb.Worksheets.Add("DanhSachMa");
-
-                    var headers = new List<string> { "Ngày", "STT" };
-                    if (_showScanTimeColumn) headers.Add("Thời gian");
-                    headers.Add("Mã tem");
-                    headers.Add("Trạng thái");
-
-                    int lastCol = headers.Count;
-                    int colNgay = 1;
-                    int colStt = 2;
-                    int colTime = _showScanTimeColumn ? 3 : -1;
-                    int colMaTem = _showScanTimeColumn ? 4 : 3;
-                    int colTrangThai = lastCol;
-
-                    for (int i = 0; i < headers.Count; i++)
-                        ws.Cell(1, i + 1).Value = headers[i];
-
-                    int lastRow = totalCount + 1;
-                    var table = ws.Range(1, 1, lastRow, lastCol);
-                    table.Style.Font.FontName = "Segoe UI";
-                    table.Style.Font.FontSize = 10;
-                    table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-
-                    var headerRange = ws.Range(1, 1, 1, lastCol);
-                    headerRange.Style.Font.Bold = true;
-                    headerRange.Style.Font.FontSize = 11;
-                    headerRange.Style.Font.FontColor = XLColor.White;
-                    headerRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E78");
-                    headerRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    ws.Row(1).Height = 24;
-
-                    for (int i = 0; i < totalCount; i++)
-                    {
-                        int r = i + 2;
-                        string code;
-                        string status;
-                        string timeText = string.Empty;
-                        int sttValue = i + 1;
-
-                        if (useRowsFallback)
-                        {
-                            var row = _rows[i];
-                            sttValue = row.STT > 0 ? row.STT : i + 1;
-                            timeText = _showScanTimeColumn ? (row.ThoiGian ?? string.Empty) : string.Empty;
-                            code = row.MaTem;
-                            status = row.TrangThai;
-                        }
-                        else
-                        {
-                            var item = todayItems[i];
-                            code = item.Code;
-                            status = item.Status;
-                        }
-
-                        ws.Cell(r, colNgay).Value = todayDisplay;
-                        ws.Cell(r, colStt).Value = sttValue;
-                        if (_showScanTimeColumn && colTime > 0)
-                            ws.Cell(r, colTime).Value = timeText;
-                        ws.Cell(r, colMaTem).Value = code;
-                        ws.Cell(r, colTrangThai).Value = status;
-                        ws.Row(r).Height = 20;
-
-                        if (i % 2 == 1)
-                            ws.Range(r, 1, r, lastCol).Style.Fill.BackgroundColor = XLColor.FromHtml("#F2F6FA");
-
-                        bool isOk = string.Equals(status?.Trim(), "OK", StringComparison.OrdinalIgnoreCase);
-                        var statusCell = ws.Cell(r, colTrangThai);
-                        statusCell.Style.Font.Bold = true;
-                        statusCell.Style.Font.FontColor = XLColor.FromHtml(isOk ? "#1E7E34" : "#C0392B");
-                    }
-
-                    ws.Range(2, colNgay, lastRow, colNgay).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    ws.Range(2, colStt, lastRow, colStt).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    if (_showScanTimeColumn && colTime > 0)
-                        ws.Range(2, colTime, lastRow, colTime).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    ws.Range(2, colMaTem, lastRow, colMaTem).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
-                    ws.Range(2, colTrangThai, lastRow, colTrangThai).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-
-                    table.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
-                    table.Style.Border.OutsideBorderColor = XLColor.FromHtml("#BFBFBF");
-                    table.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
-                    table.Style.Border.InsideBorderColor = XLColor.FromHtml("#D9D9D9");
-
-                    ws.Range(1, 1, lastRow, lastCol).SetAutoFilter();
-                    ws.SheetView.FreezeRows(1);
-                    ws.Columns(1, lastCol).AdjustToContents();
-
-                    foreach (var col in ws.Columns(1, lastCol))
-                        col.Width += 4;
-
-                    if (ws.Column(colMaTem).Width > 85)
-                    {
-                        ws.Column(colMaTem).Width = 85;
-                        ws.Column(colMaTem).Style.Alignment.WrapText = true;
-                    }
-
-                    wb.SaveAs(sfd.FileName);
-                }
-
-                MessageBox.Show(this, $"Xuất Excel ngày {todayDisplay} thành công!", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                txtManualTest.Focus();
-            }
-        }
-
-        #endregion
-
-        #region 10. Dọn Dẹp Tài Nguyên Form
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
@@ -1812,154 +1890,14 @@ namespace WFAAutoScanData
             base.OnFormClosing(e);
         }
 
-        #endregion
-
-        #region 11. Các Lớp Phụ Trợ (Model & Driver Thiết Bị)
-
-        private sealed class ScanRecord
-        {
-            public string FullCode { get; set; }
-            public string RawTimeKey { get; set; }
-            public string NormTimeKey { get; set; }
-            public DateTime FirstSeenAt { get; set; }
-        }
-
-        private sealed class HoneywellComScanner : IDisposable
-        {
-            private readonly object _lock = new object();
-            private readonly StringBuilder _scannerBuffer = new StringBuilder();
-            private SerialPort _port;
-            private string _lastBarcode = string.Empty;
-            private DateTime _lastScanTime = DateTime.MinValue;
-
-            public event Action<string> BarcodeReceived;
-            public event Action<string> ScannerError;
-
-            public void Start(string portName, int baudRate)
-            {
-                Stop();
-                _port = new SerialPort(portName, baudRate, Parity.None, 8, StopBits.One)
-                {
-                    Encoding = Encoding.ASCII,
-                    ReadTimeout = 500,
-                    WriteTimeout = 500,
-                    DtrEnable = true,
-                    RtsEnable = true
-                };
-                _port.DataReceived += OnDataReceived;
-                _port.Open();
-            }
-
-            private void OnDataReceived(object sender, SerialDataReceivedEventArgs e)
-            {
-                try
-                {
-                    if (_port == null || !_port.IsOpen) return;
-                    string chunk = _port.ReadExisting();
-                    if (string.IsNullOrEmpty(chunk)) return;
-
-                    lock (_lock)
-                    {
-                        _scannerBuffer.Append(chunk);
-
-                        while (true)
-                        {
-                            string cur = _scannerBuffer.ToString();
-                            int idx = cur.IndexOfAny(new[] { '\r', '\n' });
-                            if (idx < 0) break;
-
-                            string line = cur.Substring(0, idx).Trim();
-                            int next = idx;
-                            while (next < cur.Length && (cur[next] == '\r' || cur[next] == '\n')) next++;
-                            _scannerBuffer.Remove(0, next);
-
-                            if (!string.IsNullOrWhiteSpace(line) && !IsDuplicateBounce(line))
-                                BarcodeReceived?.Invoke(line);
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    ScannerError?.Invoke(ex.Message);
-                }
-            }
-
-            private bool IsDuplicateBounce(string code)
-            {
-                DateTime now = DateTime.UtcNow;
-                bool isBounce = string.Equals(code, _lastBarcode, StringComparison.Ordinal)
-                                && (now - _lastScanTime).TotalMilliseconds < 300;
-                _lastBarcode = code;
-                _lastScanTime = now;
-                return isBounce;
-            }
-
-            public void Stop()
-            {
-                if (_port != null)
-                {
-                    _port.DataReceived -= OnDataReceived;
-                    try { if (_port.IsOpen) _port.Close(); } catch { }
-                    _port.Dispose();
-                    _port = null;
-                }
-
-                lock (_lock)
-                {
-                    _scannerBuffer.Clear();
-                    _lastBarcode = string.Empty;
-                }
-            }
-
-            public void Dispose() => Stop();
-        }
-
-        private static class PrinterSpoolerControl
-        {
-            private const int PRINTER_CONTROL_PAUSE = 1;
-            private const int PRINTER_CONTROL_RESUME = 2;
-
-            [DllImport("winspool.drv", SetLastError = true, CharSet = CharSet.Auto)]
-            private static extern bool OpenPrinter(string pPrinterName, out IntPtr phPrinter, IntPtr pDefault);
-
-            [DllImport("winspool.drv", SetLastError = true)]
-            private static extern bool SetPrinter(IntPtr hPrinter, int Level, IntPtr pPrinter, int Command);
-
-            [DllImport("winspool.drv", SetLastError = true)]
-            private static extern bool ClosePrinter(IntPtr hPrinter);
-
-            private static bool ChangePrinterState(string printerName, int command)
-            {
-                if (string.IsNullOrWhiteSpace(printerName) || !OpenPrinter(printerName, out IntPtr hPrinter, IntPtr.Zero))
-                    return false;
-
-                try { return SetPrinter(hPrinter, 0, IntPtr.Zero, command); }
-                finally { ClosePrinter(hPrinter); }
-            }
-
-            public static bool PausePrinter(string printerName) => ChangePrinterState(printerName, PRINTER_CONTROL_PAUSE);
-            public static bool ResumePrinter(string printerName) => ChangePrinterState(printerName, PRINTER_CONTROL_RESUME);
-        }
-
-        #endregion
-
         private void MainForm_Load(object sender, EventArgs e)
         {
         }
-    }
 
-    public class ScannedRow
-    {
-        public int STT { get; set; }
-        public string ThoiGian { get; set; }
-        public string MaTem { get; set; }
-        public string TrangThai { get; set; }
-    }
-
-    public class HistoryItem
-    {
-        public string DateKey { get; set; }
-        public string Code { get; set; }
-        public string Status { get; set; }
+        #endregion
+        private void btnSaveStartCode_Click(object sender, EventArgs e)
+        {
+            
+        }
     }
 }
