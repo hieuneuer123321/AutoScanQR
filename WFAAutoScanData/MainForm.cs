@@ -28,7 +28,7 @@ namespace WFAAutoScanData
         private bool _isStoppedByError = false;
         private int _stt = 0;
 
-        private const string AdminActionPassword = "123456";
+        private const string AdminActionPassword = "0000";
         private bool _suppressAutoStartEvent;
 
         private string _zebraPrinterName = "Zebra ZT411CNPriter";

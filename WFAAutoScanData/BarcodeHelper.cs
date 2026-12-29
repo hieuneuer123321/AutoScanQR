@@ -20,26 +20,41 @@ namespace WFAAutoScanData
             { 'Y', 30 }, { 'Z', 31 }
         };
 
-        #region Xử Lý Thứ Tự Tuần Tự (A001 -> Z999)
+        #region Xử Lý Thứ Tự Tuần Tự (Mỗi chữ cái chạy 1000 số từ 000 -> 999)
 
+        /// <summary>
+        /// Chuyển đổi mã tem (vd: A999, B000) thành chỉ số index tương ứng để tính toán tuần tự
+        /// </summary>
         public static int CodeToSequenceIndex(string code)
         {
             if (string.IsNullOrWhiteSpace(code) || code.Length < 4) return -1;
             char letter = char.ToUpperInvariant(code[0]);
             if (letter < 'A' || letter > 'Z') return -1;
-            if (!int.TryParse(code.Substring(1, 3), out int num) || num < 1 || num > 999) return -1;
-            return (letter - 'A') * 999 + (num - 1);
+
+            // Chấp nhận dải số chạy từ 000 đến 999 (1000 mã trên mỗi chữ cái)
+            if (!int.TryParse(code.Substring(1, 3), out int num) || num < 0 || num > 999) return -1;
+
+            // Công thức quy đổi dải index hệ số 1000
+            return (letter - 'A') * 1000 + num;
         }
 
+        /// <summary>
+        /// Quy đổi ngược từ chỉ số index thành mã chữ-số định dạng (A000 -> Z999)
+        /// </summary>
         public static string SequenceIndexToCode(int index)
         {
             if (index < 0) index = 0;
-            index = index % (26 * 999);
-            char letter = (char)('A' + (index / 999));
-            int num = (index % 999) + 1;
-            return $"{letter}{num:D3}";
+            index = index % (26 * 1000); // 26 chữ cái từ A-Z, mỗi chữ cái có 1000 số (000-999)
+
+            char letter = (char)('A' + (index / 1000));
+            int num = index % 1000;
+
+            return $"{letter}{num:D3}"; // :D3 để tự động điền các số 0 phía trước (vd: 0 -> "000", 5 -> "005")
         }
 
+        /// <summary>
+        /// Tính mã kế tiếp của mã hiện tại (vd: A999 -> B000, B999 -> C000)
+        /// </summary>
         public static string GetNextSequenceCode(string code)
         {
             int idx = CodeToSequenceIndex(code);
@@ -47,6 +62,9 @@ namespace WFAAutoScanData
             return SequenceIndexToCode(idx + 1);
         }
 
+        /// <summary>
+        /// Tính toán khoảng cách chênh lệch giữa 2 mã đơn
+        /// </summary>
         public static int GetSequenceDistance(string fromCode, string toCode)
         {
             int fromIdx = CodeToSequenceIndex(fromCode);
@@ -56,6 +74,7 @@ namespace WFAAutoScanData
         }
 
         #endregion
+
 
         #region Phân Tích Mã Vạch & Chuẩn Hóa Thời Gian
 
