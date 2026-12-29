@@ -12,7 +12,6 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using ClosedXML.Excel;
-//using DocumentFormat.OpenXml.Wordprocessing;
 using WFAAutoScanData.WFAAutoScanData;
 using WFPAutoScanData;
 using AppLicenseManager = WFAAutoScanData.OfflineLicenseManager;
@@ -22,89 +21,86 @@ namespace WFAAutoScanData
     public partial class MainForm : Form
     {
         #region 1. Khai Báo Biến & Cấu Hình
-        // 👉 CÁC BIẾN PHỤC VỤ BẢO VỆ DỮ LIỆU 3 LỚP
+        // 👉 CÁC BIẾN PHỤC VỤ BẢO VỆ DỮ LIỆU 3 LỚP AN TOÀN TUYỆT ĐỐI
         private FileStream _historyFileLock;
         private static readonly string HiddenBackupFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "WFAAutoScanData");
         private static readonly string HiddenBackupFile = Path.Combine(HiddenBackupFolder, "history_backup.bak");
-        // Đặt thêm đối tượng khóa luồng ghi tại vùng khai báo biến
         private static readonly object _fileWriteLock = new object();
-        /// <summary>
-        /// ////////////////////////
-        /// </summary>
+
+        // 👉 Các biến phục vụ tối ưu nạp và Update dòng nợ siêu tốc
+        private long _todayByteOffset = 0;
+        private readonly List<HistoryItem> _todayHistory = new List<HistoryItem>();
+        // 👉 Cờ phòng vệ chống lặp đệ quy vô hạn khi khôi phục dữ liệu lỗi
+        private bool _isRestoring = false;
         private bool _requireManualStart = false;
         private bool _autoStarted = false;
         private bool _isStarted = false;
         private bool _isStoppedByError = false;
         private int _stt = 0;
-
         private const string AdminActionPassword = "0000";
         private bool _suppressAutoStartEvent;
-
         private string _zebraPrinterName = "Zebra ZT411CNPriter";
         private const string DefaultScannerComPort = "COM3";
         private const int DefaultScannerBaudRate = 9600;
-
         private readonly HoneywellComScanner _comScanner = new HoneywellComScanner();
         private readonly Dictionary<string, ScanRecord> _scannedByCode = new Dictionary<string, ScanRecord>(StringComparer.OrdinalIgnoreCase);
         private readonly BindingList<ScannedRow> _rows = new BindingList<ScannedRow>();
         private readonly StringBuilder _buffer = new StringBuilder();
-
         private readonly Timer _timeoutTimer = new Timer();
         private readonly Timer _alertBlinkTimer = new Timer();
-
         private bool _isAlertBlinking = false;
         private bool _blinkToggle = false;
         private Color _originalBackColor;
         private Color _originalGridBackColor;
         private int _alertBeepCounter = 0;
-
         private UiPreferences _uiPrefs = new UiPreferences();
         private bool _showScanTimeColumn;
         private bool _suppressShowScanTimeEvent;
         private bool _showDelaySetting = true;
         private bool _suppressDelayEvent;
         private bool _suppressDelaySecondsEvent;
-
         private const int MaxDuplicateSkipCount = 10;
         private readonly Dictionary<string, int> _duplicateCountByCode = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
         private static readonly string HistoryFolderC = @"C:\WFAAutoScanData";
-        private static readonly string HistoryAllFileC = Path.Combine(HistoryFolderC, "history_all.txt");
+
+        // Hàm lấy đường dẫn file chính và backup động theo năm
+        private static string GetHistoryFileC(int? year = null) =>
+            Path.Combine(HistoryFolderC, $"history_{year ?? DateTime.Today.Year}.txt");
+
+        private static string GetHiddenBackupFile(int? year = null) =>
+            Path.Combine(HiddenBackupFolder, $"history_backup_{year ?? DateTime.Today.Year}.bak");
+
+        // Thuộc tính động trỏ tới tệp của năm hiện tại
+        private string CurrentHistoryFileC => GetHistoryFileC();
+        private string CurrentHiddenBackupFile => GetHiddenBackupFile();
+
         private string _currentDayKey = DateTime.Today.ToString("yyyyMMdd");
         private readonly List<HistoryItem> _allHistory = new List<HistoryItem>();
 
-        // Cấu hình thứ tự A001 -> Z999 & Nợ tem
+        // Cấu hình thứ tự A001 -> Z999 & Giới hạn nợ tem
         private const int MaxCurrentDebtCount = 10;
         private const int MaxDailyTotalDebtCount = 500;
         private string _expectedCode = "A001";
         private int _dailyDebtCount = 0;
         private readonly Dictionary<string, ScannedRow> _pendingDebts = new Dictionary<string, ScannedRow>(StringComparer.OrdinalIgnoreCase);
-
         #endregion
 
         #region 2. Khởi Tạo Form & Sự Kiện Giao Diện
-
         public MainForm()
         {
             InitializeComponent();
             KeyPreview = true;
-
             _originalBackColor = BackColor;
             _originalGridBackColor = dgvScanned.BackgroundColor;
-
             _alertBlinkTimer.Interval = 350;
             _alertBlinkTimer.Tick += AlertBlinkTimer_Tick;
-
             dgvScanned.DataSource = _rows;
             SetupGridColumns();
             dgvScanned.CellFormatting += DgvScanned_CellFormatting;
-
             LoadPrinters();
             cmbPrinter.SelectedIndexChanged += CmbPrinter_SelectedIndexChanged;
-
             _comScanner.BarcodeReceived += OnComBarcodeReceived;
             _comScanner.ScannerError += OnComScannerError;
-
             _timeoutTimer.Interval = (int)numTimeoutSec.Value * 1000;
             _timeoutTimer.Tick += TimeoutTimer_Tick;
             numTimeoutSec.ValueChanged += (_, __) =>
@@ -112,7 +108,6 @@ namespace WFAAutoScanData
                 _timeoutTimer.Interval = (int)numTimeoutSec.Value * 1000;
                 if (_isStarted && !_isStoppedByError) ResetTimer();
             };
-
             txtManualTest.KeyDown += TxtManualTest_KeyDown;
             btnStart.Click += (_, __) => StartScanning();
             btnResume.Click += (_, __) => ResumeAfterError();
@@ -121,58 +116,49 @@ namespace WFAAutoScanData
             btnRefreshCom.Click += (_, __) => LoadComPorts();
             btnExportExcelHistory.Click += (_, __) => ExportAllHistoryExcel();
             btnStop.Click += (_, __) => StopScanning();
+
             // Nút Dạng 1: Xuất nhanh nợ hôm nay ở chân form
             var btnExportDebt = Controls.Find("btnExportDebt", true).FirstOrDefault() as Button;
             if (btnExportDebt != null) btnExportDebt.Click += (_, __) => ExportPendingDebtExcel();
+
             // Nút Dạng 2: Xuất nợ lọc từ ngày A đến ngày B ở cụm trên
             var btnExportDebtByDate = Controls.Find("btnExportDebtByDate", true).FirstOrDefault() as Button;
             if (btnExportDebtByDate != null) btnExportDebtByDate.Click += (_, __) => ExportDebtByDateRangeExcel();
+
             cboComPort.SelectedIndexChanged += CboComPort_SelectedIndexChanged;
             btnResume.Enabled = false;
-
             InitLicenseFooterLabel();
             LoadComPorts();
             _timeoutTimer.Stop();
-
             InitAutoStartOption();
             InitShowScanTimeOption();
             InitDelayVisibilityOption();
             InitDelaySecondsOption();
             InitStartCodeOption();
-            // Đặt trước dòng LoadHistoryFromC(); Bảo vệ file history 3 lớp
+
+            // Đặt trước dòng LoadHistoryFromC(); Bảo vệ file history 3 lớp an toàn
             EnsureHistoryIntegrity();
             LockHistoryFileFromDeletion();
-            //
-            LoadHistoryFromC();
 
+            LoadHistoryFromC();
             RefreshLicenseState(promptIfInvalid: true);
             ApplyStartButtonState();
-
             Shown -= Main_Shown_AutoStart;
             Shown += Main_Shown_AutoStart;
         }
 
         /// <summary>
-        /// Nạp mã bắt đầu từ file ui_settings.ini và cấu hình nút Save (btnSaveStartCode) để lưu
-        /// </summary>
-        /// <summary>
-        /// Nạp mã bắt đầu từ file ui_settings.ini và cấu hình Double Click để mở khóa sửa, nhấn Save để khóa lại
+        /// Nạp mã bắt đầu từ file ui_settings.ini, nhấp đúp để mở khóa và lưu
         /// </summary>
         private void InitStartCodeOption()
         {
-           
             _expectedCode = !string.IsNullOrWhiteSpace(_uiPrefs.StartLabelCode)
                 ? _uiPrefs.StartLabelCode.Trim().ToUpperInvariant()
                 : "A001";
-
             if (txtStartCode != null)
             {
                 txtStartCode.Text = _expectedCode;
-
-                // 1. KHÓA MẶC ĐỊNH ô nhập khi mở phần mềm để tránh công nhân gõ nhầm
                 txtStartCode.ReadOnly = true;
-
-                // 2. NHẤP ĐÚP CHUỘT (Double Click) vào ô nhập để mở khóa cho phép sửa đổi
                 txtStartCode.DoubleClick += (s, e) =>
                 {
                     if (!ConfirmActionPassword("Sửa mã bắt đầu"))
@@ -181,33 +167,24 @@ namespace WFAAutoScanData
                         return;
                     }
                     txtStartCode.ReadOnly = false;
-                    txtStartCode.SelectAll(); // Bôi đen toàn bộ chữ để gõ đè cho nhanh
+                    txtStartCode.SelectAll();
                 };
             }
 
-            // 3. NHẤN NÚT SAVE (btnSaveStartCode) để kiểm tra, lưu file INI và KHÓA LẠI ô nhập
             if (btnSaveStartCode != null)
             {
                 btnSaveStartCode.Click += (s, e) =>
                 {
                     if (txtStartCode == null) return;
-
                     string input = txtStartCode.Text.Trim().ToUpperInvariant();
-
-                    // Kiểm tra định dạng mã tem có hợp lệ (vd: A001, B015...)
                     if (BarcodeHelper.CodeToSequenceIndex(input) >= 0)
                     {
                         _expectedCode = input;
                         _uiPrefs.StartLabelCode = input;
-
-                        // Lưu xuống file INI trên ổ C
                         UiSettingsStore.Save(_uiPrefs, out string err);
-
                         if (string.IsNullOrEmpty(err))
                         {
-                            // 👉 KHÓA LẠI ô nhập sau khi lưu thành công
                             txtStartCode.ReadOnly = true;
-
                             MessageBox.Show(this,
                                 $"Đã lưu mã bắt đầu: {input}\nKể từ ca làm việc tiếp theo hệ thống sẽ tự động bắt đầu với mã này và ô nhập đã được khóa lại.",
                                 "Thành công",
@@ -226,11 +203,7 @@ namespace WFAAutoScanData
                             "Lỗi định dạng",
                             MessageBoxButtons.OK,
                             MessageBoxIcon.Warning);
-
-                        // Reset lại text về mã cũ
                         txtStartCode.Text = _expectedCode;
-
-                        // 👉 KHÓA LẠI ô nhập về ReadOnly để bảo vệ dữ liệu
                         txtStartCode.ReadOnly = true;
                         txtStartCode.Focus();
                     }
@@ -238,12 +211,9 @@ namespace WFAAutoScanData
             }
         }
 
-
         private void SetupGridColumns()
         {
-            // 1. Gỡ bỏ DataSource trước khi xóa cột
             dgvScanned.DataSource = null;
-
             dgvScanned.AutoGenerateColumns = false;
             dgvScanned.Columns.Clear();
             dgvScanned.ColumnHeadersVisible = true;
@@ -264,13 +234,9 @@ namespace WFAAutoScanData
                     MinimumWidth = minWidth
                 });
 
-            // 1. Cột STT
             AddCol(nameof(ScannedRow.STT), "STT", 6, 45);
-
-            // 2. Cột Mã đơn
             AddCol(nameof(ScannedRow.MaDon), "Mã đơn", 12, 80);
 
-            // 3. Cột Thời gian quét & Mã tem
             if (_showScanTimeColumn)
             {
                 AddCol(nameof(ScannedRow.ThoiGian), "Thời gian", 16, 130);
@@ -280,25 +246,19 @@ namespace WFAAutoScanData
             {
                 AddCol(nameof(ScannedRow.MaTem), "Mã tem", 72, 360);
             }
-
-            // 4. Cột Trạng thái
             AddCol(nameof(ScannedRow.TrangThai), "Trạng thái", 10, 85);
 
-            // 2. 👉 Gán lại DataSource để lưới tự động map thuộc tính ThoiGian lên cột
             if (_rows != null)
             {
                 dgvScanned.DataSource = _rows;
             }
         }
 
-
-
         private void DgvScanned_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
         {
             if (e.RowIndex < 0 || e.RowIndex >= _rows.Count) return;
             var row = _rows[e.RowIndex];
             if (row == null) return;
-
             if (string.Equals(row.TrangThai, "Nợ tem", StringComparison.OrdinalIgnoreCase))
             {
                 e.CellStyle.BackColor = Color.FromArgb(255, 243, 205);
@@ -313,21 +273,16 @@ namespace WFAAutoScanData
                 e.CellStyle.Font = new Font(dgvScanned.Font, FontStyle.Bold);
             }
         }
-
         #endregion
 
         #region 6. Xử Lý Luồng Quét & Logic So Khớp Mã & Nợ Tem
-
         private void StartScanning()
         {
             if (!RefreshLicenseState(promptIfInvalid: true)) return;
             if (_isStarted) return;
-
             StopErrorVisualAndSoundAlert();
-
             string comPort = GetSelectedComPort();
             bool comOpened = false;
-
             if (!string.IsNullOrWhiteSpace(comPort))
             {
                 try
@@ -340,21 +295,16 @@ namespace WFAAutoScanData
                     comOpened = false;
                 }
             }
-
             _isStarted = true;
             _isStoppedByError = false;
             _buffer.Clear();
-
             cboComPort.Enabled = true;
             btnRefreshCom.Enabled = true;
             btnResume.Enabled = false;
-
             ApplyStartButtonState();
-
             SetRunningStatus(comOpened
                 ? $"ĐANG CHẠY ({comPort}) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10"
                 : $"ĐANG CHẠY (chưa mở COM) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10");
-
             ResetTimer();
             txtManualTest.Clear();
             txtManualTest.Focus();
@@ -363,8 +313,6 @@ namespace WFAAutoScanData
         private void HandleCode(string code)
         {
             if (!RefreshLicenseState(promptIfInvalid: false) || !_isStarted || _isStoppedByError) return;
-
-            // 1. Tự động chuyển ca khi qua ngày mới
             string todayKey = DateTime.Today.ToString("yyyyMMdd");
             if (!string.Equals(todayKey, _currentDayKey, StringComparison.Ordinal))
             {
@@ -377,11 +325,8 @@ namespace WFAAutoScanData
 
             string trimmedCode = code?.Trim() ?? string.Empty;
             DateTime now = DateTime.Now;
-
-            // 👉 ĐỊNH DẠNG THỜI GIAN QUÉT ĐẦY ĐỦ CẢ NGÀY VÀ GIỜ: dd/MM/yyyy HH:mm:ss
             string scanTime = now.ToString("dd/MM/yyyy HH:mm:ss");
 
-            // 2. Kiểm tra tính hợp lệ cấu trúc tem
             if (BarcodeHelper.IsInvalidLabel(trimmedCode))
             {
                 _timeoutTimer.Stop();
@@ -392,38 +337,32 @@ namespace WFAAutoScanData
                 return;
             }
 
-            // 3. Tách mã đơn ngắn (A001-Z999) và mốc thời gian
             string codeKey = BarcodeHelper.ExtractCodeKey(trimmedCode);
             var (rawTimeKey, normTimeKey) = BarcodeHelper.ExtractTimeKeys(trimmedCode);
 
-            // 4. KIỂM TRA QUÉT TRẢ NỢ
+            // 4. KIỂM TRA QUÉT TRẢ NỢ (SỬA TRỰC TIẾP TẠI DÒNG NỢ ĐÓ)
             if (!string.IsNullOrEmpty(codeKey) && _pendingDebts.TryGetValue(codeKey, out ScannedRow debtRow))
             {
-                // A. Sửa trực tiếp trên dòng nợ của DataGridView
                 debtRow.ThoiGian = scanTime;
                 debtRow.MaDon = codeKey;
                 debtRow.MaTem = trimmedCode;
                 debtRow.TrangThai = "Đã trả nợ";
 
-                // B. Cập nhật con tem nợ này trong danh sách _allHistory
-                var histItem = _allHistory.LastOrDefault(x =>
+                var todayDebtItem = _todayHistory.LastOrDefault(x =>
                     string.Equals(x.DateKey, _currentDayKey, StringComparison.Ordinal) &&
                     string.Equals(BarcodeHelper.ExtractCodeKey(x.Code), codeKey, StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(x.Status, "no_tem", StringComparison.OrdinalIgnoreCase));
-
-                if (histItem != null)
+                if (todayDebtItem != null)
                 {
-                    histItem.Code = trimmedCode;
-                    histItem.Status = "TraNo_OK";
-                    histItem.ScanTime = scanTime; // 👉 Cập nhật giờ quét trả nợ thực tế
+                    todayDebtItem.Code = trimmedCode;
+                    todayDebtItem.Status = "TraNo_OK";
+                    todayDebtItem.ScanTime = scanTime;
                 }
 
-                // C. Ghi đè file ổ C để khi mở lại không bị nhân đôi dòng
-                SaveAllHistoryToDisk();
+                RewriteTodayBlock();
 
                 _pendingDebts.Remove(codeKey);
                 dgvScanned.Refresh();
-
                 _scannedByCode[codeKey] = new ScanRecord
                 {
                     FullCode = trimmedCode,
@@ -431,36 +370,30 @@ namespace WFAAutoScanData
                     NormTimeKey = normTimeKey,
                     FirstSeenAt = now
                 };
-
                 SetRunningStatus($"ĐÃ TRẢ NỢ TEM {codeKey}! (Còn nợ: {_pendingDebts.Count} tem) — Chờ mã: {_expectedCode}");
                 ResetTimer();
                 return;
             }
 
-            // 5. KIỂM TRA TRÙNG MÃ TRONG NGÀY
             if (!string.IsNullOrEmpty(codeKey) && _scannedByCode.TryGetValue(codeKey, out ScanRecord prevRecord))
             {
                 bool isFullMatch = string.Equals(prevRecord.FullCode, trimmedCode, StringComparison.OrdinalIgnoreCase);
                 bool isSameRawTime = !string.IsNullOrEmpty(rawTimeKey) && string.Equals(prevRecord.RawTimeKey, rawTimeKey, StringComparison.OrdinalIgnoreCase);
                 bool isSameNormTime = !string.IsNullOrEmpty(normTimeKey) && string.Equals(prevRecord.NormTimeKey, normTimeKey, StringComparison.OrdinalIgnoreCase);
-
                 if (isFullMatch || isSameRawTime || isSameNormTime)
                 {
                     int repeatCount = _duplicateCountByCode.TryGetValue(codeKey, out int c) ? c + 1 : 1;
                     _duplicateCountByCode[codeKey] = repeatCount;
-
                     if (repeatCount > MaxDuplicateSkipCount)
                     {
                         _timeoutTimer.Stop();
                         StopWithError($"DỪNG — Mã {codeKey} quét lặp quá {MaxDuplicateSkipCount} lần (lần thứ {repeatCount})");
                         return;
                     }
-
                     SetDuplicateStatus($"Quét lại lần {repeatCount}/{MaxDuplicateSkipCount} ({codeKey}) — bỏ qua không dừng");
                     ResetTimer();
                     return;
                 }
-
                 _timeoutTimer.Stop();
                 AddRow(now, trimmedCode, "Trùng Mã Trước");
                 AppendHistoryC(trimmedCode, "Trùng Mã Trước", scanTime, addToTodayGrid: false);
@@ -468,7 +401,6 @@ namespace WFAAutoScanData
                 return;
             }
 
-            // 6. KIỂM TRA THỨ TỰ TUẦN TỰ & NỢ TEM
             int distance = BarcodeHelper.GetSequenceDistance(_expectedCode, codeKey);
             if (distance < 0)
             {
@@ -488,7 +420,6 @@ namespace WFAAutoScanData
                     StopWithError($"DỪNG — Nợ quá {MaxCurrentDebtCount} tem! (Đang nợ {_pendingDebts.Count}, nhảy cóc thêm {newDebtCount} tem)");
                     return;
                 }
-
                 if (_dailyDebtCount + newDebtCount > MaxDailyTotalDebtCount)
                 {
                     _timeoutTimer.Stop();
@@ -496,7 +427,6 @@ namespace WFAAutoScanData
                     StopWithError($"DỪNG — Tổng số tem nợ trong ngày vượt quá {MaxDailyTotalDebtCount} tem!");
                     return;
                 }
-
                 string skipCode = _expectedCode;
                 for (int i = 0; i < distance; i++)
                 {
@@ -505,11 +435,10 @@ namespace WFAAutoScanData
                     {
                         STT = _stt,
                         MaDon = skipCode,
-                        ThoiGian = scanTime, // 👉 Lưu ngày giờ quét nợ thực tế
+                        ThoiGian = scanTime,
                         MaTem = skipCode,
                         TrangThai = "Nợ tem"
                     };
-
                     _rows.Add(debtRowItem);
                     _pendingDebts[skipCode] = debtRowItem;
                     _dailyDebtCount++;
@@ -518,17 +447,15 @@ namespace WFAAutoScanData
                 }
             }
 
-            // 7. GHI NHẬN TEM QUÉT THÀNH CÔNG (OK)
             _stt++;
             _rows.Add(new ScannedRow
             {
                 STT = _stt,
                 MaDon = codeKey,
-                ThoiGian = scanTime, // 👉 Lưu ngày giờ quét OK thực tế
+                ThoiGian = scanTime,
                 MaTem = trimmedCode,
                 TrangThai = "OK"
             });
-
             _scannedByCode[codeKey] = new ScanRecord
             {
                 FullCode = trimmedCode,
@@ -536,39 +463,92 @@ namespace WFAAutoScanData
                 NormTimeKey = normTimeKey,
                 FirstSeenAt = now
             };
-
             _duplicateCountByCode[codeKey] = 0;
             AppendHistoryC(trimmedCode, "ok", scanTime, addToTodayGrid: false);
-
             _expectedCode = BarcodeHelper.GetNextSequenceCode(codeKey);
-
             if (dgvScanned.Rows.Count > 0)
                 dgvScanned.FirstDisplayedScrollingRowIndex = dgvScanned.Rows.Count - 1;
-
             SetRunningStatus($"Đã quét #{_stt}: {codeKey} (OK) | Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10 (Tổng nợ ngày: {_dailyDebtCount}/500)");
             ResetTimer();
         }
+        /// <summary>
+        /// Cập nhật trực tiếp các dòng của ngày hôm nay vào file năm (Chỉ ghi đè phần đuôi hôm nay, tốn 1-2ms)
+        /// </summary>
+        private void RewriteTodayBlock()
+        {
+            try
+            {
+                string mainFile = CurrentHistoryFileC;
+                string backupFile = CurrentHiddenBackupFile;
 
+                // Mã hóa lại riêng danh sách các dòng của ca ngày hôm nay
+                var encryptedTodayLines = _todayHistory.Select(x =>
+                {
+                    string raw = $"{x.DateKey}|{x.Code}|{x.Status}|{x.ScanTime ?? string.Empty}";
+                    string sign = HistorySecurity.Sign(raw);
+                    return HistorySecurity.EncryptLine($"{raw}|{sign}");
+                }).ToList();
+
+                lock (_fileWriteLock)
+                {
+                    // 1. Cập nhật vào file chính C:\WFAAutoScanData\history_YYYY.txt
+                    if (_historyFileLock != null && _historyFileLock.CanWrite)
+                    {
+                        // Tua thẳng tới vị trí byte bắt đầu của ngày hôm nay và cắt bỏ phần đuôi cũ
+                        _historyFileLock.Seek(_todayByteOffset, SeekOrigin.Begin);
+                        _historyFileLock.SetLength(_todayByteOffset);
+
+                        using (var writer = new StreamWriter(_historyFileLock, Encoding.UTF8, 1024, leaveOpen: true))
+                        {
+                            foreach (var line in encryptedTodayLines)
+                                writer.WriteLine(line);
+                        }
+                        _historyFileLock.Flush();
+                    }
+
+                    // 2. Đồng bộ sang file backup ngầm trong ProgramData
+                    try
+                    {
+                        if (File.Exists(backupFile))
+                        {
+                            File.SetAttributes(backupFile, FileAttributes.Normal);
+                            using (var fsBackup = new FileStream(backupFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite))
+                            {
+                                fsBackup.Seek(_todayByteOffset, SeekOrigin.Begin);
+                                fsBackup.SetLength(_todayByteOffset);
+
+                                using (var writer = new StreamWriter(fsBackup, Encoding.UTF8, 1024, leaveOpen: true))
+                                {
+                                    foreach (var line in encryptedTodayLines)
+                                        writer.WriteLine(line);
+                                }
+                                fsBackup.Flush();
+                            }
+                            File.SetAttributes(backupFile, FileAttributes.Hidden | FileAttributes.System);
+                        }
+                    }
+                    catch { }
+                }
+
+                ProtectHistoryAttributes();
+            }
+            catch { }
+        }
 
         private void StopScanning(string promptMessage = null)
         {
             _timeoutTimer.Stop();
             StopErrorVisualAndSoundAlert();
             _comScanner.Stop();
-
             _isStarted = false;
             _isStoppedByError = false;
             _buffer.Clear();
-
             if (cboComPort != null) cboComPort.Enabled = true;
             if (btnRefreshCom != null) btnRefreshCom.Enabled = true;
             if (btnResume != null) btnResume.Enabled = true;
-
             ApplyStartButtonState();
-
             string statusText = promptMessage ?? "ĐÃ DỪNG — Bấm 'Tiếp tục' để tiếp tục quét tem...";
             SetWaitingStartStatus(statusText);
-
             if (txtManualTest != null) txtManualTest.Focus();
         }
 
@@ -579,7 +559,6 @@ namespace WFAAutoScanData
             _isStarted = true;
             _buffer.Clear();
             btnResume.Enabled = false;
-
             string comPort = GetSelectedComPort();
             bool comOpened = false;
             if (!string.IsNullOrWhiteSpace(comPort))
@@ -594,12 +573,10 @@ namespace WFAAutoScanData
                     comOpened = false;
                 }
             }
-
             ApplyStartButtonState();
             ResetTimer();
             txtManualTest.Clear();
             txtManualTest.Focus();
-
             string targetPrinter = _zebraPrinterName;
             if (!HasPhysicalPrinter(targetPrinter))
             {
@@ -608,7 +585,6 @@ namespace WFAAutoScanData
                     : $"ĐÃ TIẾP TỤC (chưa mở COM) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10");
                 return;
             }
-
             SetRunningStatus($"ĐÃ TIẾP TỤC — Đang mở lại Spooler [{targetPrinter}]...");
             Task.Run(() => PrinterSpoolerControl.ResumePrinter(targetPrinter))
                 .ContinueWith(t =>
@@ -624,11 +600,9 @@ namespace WFAAutoScanData
                     }));
                 });
         }
-
         #endregion
 
         #region 7. Cấu Hình Bảng Lưới & Thao Tác Dữ Liệu
-
         private void AddRow(DateTime now, string code, string status)
         {
             _stt++;
@@ -638,14 +612,13 @@ namespace WFAAutoScanData
             {
                 STT = _stt,
                 MaDon = maDon,
-                ThoiGian = now.ToString("dd/MM/yyyy HH:mm:ss"), // Đồng bộ ngày giờ
+                ThoiGian = now.ToString("dd/MM/yyyy HH:mm:ss"),
                 MaTem = code,
                 TrangThai = status
             });
             if (dgvScanned.Rows.Count > 0)
                 dgvScanned.FirstDisplayedScrollingRowIndex = dgvScanned.Rows.Count - 1;
         }
-
 
         private void ClearList()
         {
@@ -654,13 +627,10 @@ namespace WFAAutoScanData
                 if (txtManualTest != null) txtManualTest.Focus();
                 return;
             }
-
             StopErrorVisualAndSoundAlert();
             _comScanner.Stop();
-
             LoadPrinters();
             LoadComPorts();
-
             _timeoutTimer.Stop();
             _isStarted = false;
             _isStoppedByError = false;
@@ -671,13 +641,10 @@ namespace WFAAutoScanData
             _pendingDebts.Clear();
             _dailyDebtCount = 0;
             _stt = 0;
-
             _expectedCode = !string.IsNullOrWhiteSpace(_uiPrefs.StartLabelCode) ? _uiPrefs.StartLabelCode : "A001";
-
             cboComPort.Enabled = true;
             btnRefreshCom.Enabled = true;
             btnResume.Enabled = false;
-
             if (_requireManualStart)
             {
                 ApplyStartButtonState();
@@ -687,19 +654,16 @@ namespace WFAAutoScanData
             {
                 StartScanning();
             }
-
             if (txtManualTest != null) txtManualTest.Focus();
         }
 
         /// <summary>
-        /// Nạp lịch sử quét từ file history_all.txt ở ổ C lên giao diện
-        /// </summary>
-        /// <summary>
-        /// Nạp lịch sử quét từ file history_all.txt ở ổ C lên giao diện (Xử lý an toàn tránh IOException tranh chấp)
+        /// Nạp lịch sử quét từ file năm và xác định chính xác byte offset đầu ngày hôm nay để Update siêu tốc
         /// </summary>
         private void LoadHistoryFromC()
         {
             _allHistory.Clear();
+            _todayHistory.Clear();
             _rows.Clear();
             _scannedByCode.Clear();
             _duplicateCountByCode.Clear();
@@ -707,127 +671,161 @@ namespace WFAAutoScanData
             _dailyDebtCount = 0;
             _stt = 0;
             _currentDayKey = DateTime.Today.ToString("yyyyMMdd");
+            _todayByteOffset = 0;
 
-            // 👉 1. TẠM THỜI GIẢI PHÓNG KHÓA để chương trình có thể đọc nội dung file mà không bị báo lỗi tranh chấp (IOException)
             _historyFileLock?.Dispose();
             _historyFileLock = null;
 
-            if (!File.Exists(HistoryAllFileC))
+            string mainFile = CurrentHistoryFileC;
+            MigrateLegacyHistoryFileIfNeeded();
+
+            if (!File.Exists(mainFile))
             {
-                // Nếu chưa có file thì khóa lại rồi thoát
                 LockHistoryFileFromDeletion();
                 return;
             }
 
             bool hasTamperedData = false;
-            var validItems = new List<HistoryItem>();
+
+            // Hàm cục bộ giải mã và bóc tách từng dòng dữ liệu
+            void ParseAndAddLine(string rawLine, long lineStart)
+            {
+                if (string.IsNullOrWhiteSpace(rawLine)) return;
+                string decrypted = HistorySecurity.DecryptLine(rawLine);
+                if (decrypted == null)
+                {
+                    hasTamperedData = true; // Đánh dấu dữ liệu không khớp mã khóa mới
+                    return;
+                }
+                var parts = decrypted.Split('|');
+                if (parts.Length < 3) return;
+                string dateKey = parts[0]?.Trim();
+                string code = parts[1]?.Trim();
+                string status = parts[2]?.Trim();
+                string scanTime = parts.Length >= 4 ? parts[3]?.Trim() : BarcodeHelper.FormatDateKeyForExcel(dateKey);
+
+                // Kiểm thử chữ ký bảo mật HMAC-SHA256
+                if (parts.Length >= 5)
+                {
+                    string rawContent = $"{dateKey}|{code}|{status}|{(parts.Length >= 4 ? parts[3]?.Trim() : string.Empty)}";
+                    string sign = parts[4]?.Trim();
+                    if (!HistorySecurity.Verify(rawContent, sign))
+                    {
+                        hasTamperedData = true;
+                        return;
+                    }
+                }
+                var histItem = new HistoryItem
+                {
+                    DateKey = dateKey,
+                    Code = code,
+                    Status = status,
+                    ScanTime = scanTime
+                };
+                _allHistory.Add(histItem);
+
+                // Nếu là dòng của ngày hôm nay
+                if (string.Equals(dateKey, _currentDayKey, StringComparison.Ordinal))
+                {
+                    // Ghi nhận chính xác vị trí byte đầu tiên của ngày hôm nay trong file
+                    if (_todayHistory.Count == 0)
+                    {
+                        _todayByteOffset = lineStart;
+                    }
+                    _todayHistory.Add(histItem);
+                }
+            }
 
             try
             {
-                // Tiến hành đọc các dòng tệp sau khi đã mở khóa an toàn
-                foreach (string rawLine in File.ReadLines(HistoryAllFileC, Encoding.UTF8))
+                // Đọc qua BufferedStream từng byte để đo chính xác vị trí byte (tránh lệch buffer)
+                using (var fs = new FileStream(mainFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var bs = new BufferedStream(fs, 64 * 1024))
                 {
-                    if (string.IsNullOrWhiteSpace(rawLine)) continue;
-
-                    // Giải mã AES-256
-                    string decrypted = HistorySecurity.DecryptLine(rawLine);
-                    if (decrypted == null)
+                    var rawBytes = new List<byte>(256);
+                    long currentOffset = 0;
+                    long lineStart = 0;
+                    int b;
+                    while ((b = bs.ReadByte()) != -1)
                     {
-                        hasTamperedData = true; // Dòng này bị lỗi cấu trúc mã hóa do người dùng phá hoại
-                        continue;
-                    }
-
-                    var parts = decrypted.Split('|');
-                    if (parts.Length < 3) continue;
-
-                    string dateKey = parts[0]?.Trim();
-                    string code = parts[1]?.Trim();
-                    string status = parts[2]?.Trim();
-                    string scanTime = parts.Length >= 4 ? parts[3]?.Trim() : BarcodeHelper.FormatDateKeyForExcel(dateKey);
-
-                    // Kiểm thử chữ ký HMAC-SHA256
-                    if (parts.Length >= 5)
-                    {
-                        string rawContent = $"{dateKey}|{code}|{status}|{(parts.Length >= 4 ? parts[3]?.Trim() : string.Empty)}";
-                        string sign = parts[4]?.Trim();
-
-                        if (!HistorySecurity.Verify(rawContent, sign))
+                        currentOffset++;
+                        if (b == '\n')
                         {
-                            hasTamperedData = true; // Phát hiện chữ ký không khớp (bị sửa nội dung)
-                            continue;
+                            string rawLine = Encoding.UTF8.GetString(rawBytes.ToArray()).TrimEnd('\r');
+                            rawBytes.Clear();
+                            ParseAndAddLine(rawLine, lineStart);
+                            lineStart = currentOffset; // Dòng kế tiếp bắt đầu ngay sau ký tự '\n'
+                        }
+                        else
+                        {
+                            rawBytes.Add((byte)b);
                         }
                     }
-
-                    validItems.Add(new HistoryItem
+                    if (rawBytes.Count > 0)
                     {
-                        DateKey = dateKey,
-                        Code = code,
-                        Status = status,
-                        ScanTime = scanTime
-                    });
+                        string rawLine = Encoding.UTF8.GetString(rawBytes.ToArray()).TrimEnd('\r');
+                        ParseAndAddLine(rawLine, lineStart);
+                    }
+                    // Nếu hôm nay chưa có dòng nào (đầu ngày), vị trí bắt đầu của hôm nay chính là cuối file hiện tại
+                    if (_todayHistory.Count == 0)
+                    {
+                        _todayByteOffset = fs.Length;
+                    }
                 }
             }
-            catch
-            {
-                // Tránh đổ vỡ ứng dụng nếu file bị hỏng vật lý đột ngột
-            }
+            catch { }
 
-            // 👉 2. LẬP TỨC KHÓA LẠI ĐỘC QUYỀN sau khi đã đọc xong để tiếp tục bảo vệ tệp trước bên ngoài
             LockHistoryFileFromDeletion();
 
-            // Nếu phát hiện có dòng dữ liệu bị chỉnh sửa phá hoại, tự động khôi phục từ bản sao backup ngầm sạch
-            if (hasTamperedData && File.Exists(HiddenBackupFile))
+            // 👉 SỬA LỖI TREO MÁY: Nếu phát hiện dữ liệu lỗi và CHƯA từng khôi phục trong phiên này thì mới tiến hành khôi phục từ backup
+            if (hasTamperedData && File.Exists(CurrentHiddenBackupFile) && !_isRestoring)
             {
+                _isRestoring = true; // Kích hoạt cờ đang khôi phục để chặn đệ quy vô hạn
                 EnsureHistoryIntegrity(forceRestoreFromBackup: true);
-                return; // Đọc lại dữ liệu sạch sau khi khôi phục
+                _isRestoring = false; // Reset lại cờ sau khi hoàn tất
+                return;
             }
 
-            // Đổ dữ liệu hợp lệ lên bảng lưới Grid
-            foreach (var item in validItems)
+            // Nạp dữ liệu hôm nay lên bảng lưới DataGridView
+            foreach (var item in _todayHistory)
             {
-                _allHistory.Add(item);
+                _stt++;
+                string codeKey = BarcodeHelper.ExtractCodeKey(item.Code);
+                if (string.IsNullOrEmpty(codeKey)) codeKey = item.Code;
+                string displayStatus = item.Status;
+                if (string.Equals(item.Status, "no_tem", StringComparison.OrdinalIgnoreCase)) displayStatus = "Nợ tem";
+                else if (string.Equals(item.Status, "TraNo_OK", StringComparison.OrdinalIgnoreCase)) displayStatus = "Đã trả nợ";
+                else if (string.Equals(item.Status, "ok", StringComparison.OrdinalIgnoreCase)) displayStatus = "OK";
 
-                if (string.Equals(item.DateKey, _currentDayKey, StringComparison.Ordinal))
+                var rowItem = new ScannedRow
                 {
-                    _stt++;
-                    string codeKey = BarcodeHelper.ExtractCodeKey(item.Code);
-                    if (string.IsNullOrEmpty(codeKey)) codeKey = item.Code;
+                    STT = _rows.Count + 1,
+                    MaDon = codeKey,
+                    ThoiGian = item.ScanTime,
+                    MaTem = item.Code,
+                    TrangThai = displayStatus
+                };
+                _rows.Add(rowItem);
 
-                    string displayStatus = item.Status;
-                    if (string.Equals(item.Status, "no_tem", StringComparison.OrdinalIgnoreCase)) displayStatus = "Nợ tem";
-                    else if (string.Equals(item.Status, "TraNo_OK", StringComparison.OrdinalIgnoreCase)) displayStatus = "Đã trả nợ";
-                    else if (string.Equals(item.Status, "ok", StringComparison.OrdinalIgnoreCase)) displayStatus = "OK";
-
-                    var rowItem = new ScannedRow
+                string key = BarcodeHelper.ExtractCodeKey(item.Code);
+                if (!string.IsNullOrEmpty(key))
+                {
+                    if (string.Equals(item.Status, "no_tem", StringComparison.OrdinalIgnoreCase))
                     {
-                        STT = _rows.Count + 1,
-                        MaDon = codeKey,
-                        ThoiGian = item.ScanTime,
-                        MaTem = item.Code,
-                        TrangThai = displayStatus
-                    };
-                    _rows.Add(rowItem);
-
-                    string key = BarcodeHelper.ExtractCodeKey(item.Code);
-                    if (!string.IsNullOrEmpty(key))
+                        _pendingDebts[key] = rowItem;
+                        _dailyDebtCount++;
+                    }
+                    else if (string.Equals(item.Status, "ok", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(item.Status, "TraNo_OK", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (string.Equals(item.Status, "no_tem", StringComparison.OrdinalIgnoreCase))
+                        var (rawTime, normTime) = BarcodeHelper.ExtractTimeKeys(item.Code);
+                        _scannedByCode[key] = new ScanRecord
                         {
-                            _pendingDebts[key] = rowItem;
-                            _dailyDebtCount++;
-                        }
-                        else if (string.Equals(item.Status, "ok", StringComparison.OrdinalIgnoreCase) ||
-                                 string.Equals(item.Status, "TraNo_OK", StringComparison.OrdinalIgnoreCase))
-                        {
-                            var (rawTime, normTime) = BarcodeHelper.ExtractTimeKeys(item.Code);
-                            _scannedByCode[key] = new ScanRecord
-                            {
-                                FullCode = item.Code,
-                                RawTimeKey = rawTime,
-                                NormTimeKey = normTime,
-                                FirstSeenAt = DateTime.Today
-                            };
-                        }
+                            FullCode = item.Code,
+                            RawTimeKey = rawTime,
+                            NormTimeKey = normTime,
+                            FirstSeenAt = DateTime.Today
+                        };
                     }
                 }
             }
@@ -842,31 +840,28 @@ namespace WFAAutoScanData
                 }
             }
         }
+
+
         private void AppendHistoryC(string code, string status, string scanTime = null, bool addToTodayGrid = false)
         {
             try
             {
                 Directory.CreateDirectory(HistoryFolderC);
                 Directory.CreateDirectory(HiddenBackupFolder);
-
                 string dayKey = DateTime.Today.ToString("yyyyMMdd");
                 string safeCode = (code ?? "").Replace("\r", "").Replace("\n", "").Replace("|", "/");
                 string safeStatus = (status ?? "").Replace("\r", "").Replace("\n", "").Replace("|", "/");
                 string timeStr = !string.IsNullOrEmpty(scanTime) ? scanTime : DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss");
 
-                // 1. Dữ liệu gốc
                 string rawData = $"{dayKey}|{safeCode}|{safeStatus}|{timeStr}";
-
-                // 2. Kèm chữ ký HMAC-SHA256 (CÁCH 2)
                 string sign = HistorySecurity.Sign(rawData);
                 string lineWithSign = $"{rawData}|{sign}";
-
-                // 3. Mã hóa AES-256 toàn bộ dòng (CÁCH 3)
                 string encryptedLine = HistorySecurity.EncryptLine(lineWithSign) + Environment.NewLine;
+                string mainFile = CurrentHistoryFileC;
+                string backupFile = CurrentHiddenBackupFile;
 
                 lock (_fileWriteLock)
                 {
-                    // Ghi vào file chính qua luồng bảo vệ độc quyền (CÁCH 1)
                     if (_historyFileLock != null && _historyFileLock.CanWrite)
                     {
                         byte[] bytes = Encoding.UTF8.GetBytes(encryptedLine);
@@ -876,20 +871,23 @@ namespace WFAAutoScanData
                     }
                     else
                     {
-                        File.AppendAllText(HistoryAllFileC, encryptedLine, Encoding.UTF8);
+                        File.AppendAllText(mainFile, encryptedLine, Encoding.UTF8);
                     }
-
-                    // Ghi đồng bộ sang bản sao bóng ngầm ở ProgramData
-                    try { File.AppendAllText(HiddenBackupFile, encryptedLine, Encoding.UTF8); } catch { }
+                    try { File.AppendAllText(backupFile, encryptedLine, Encoding.UTF8); } catch { }
                 }
 
-                _allHistory.Add(new HistoryItem
+                var newItem = new HistoryItem
                 {
                     DateKey = dayKey,
                     Code = safeCode,
                     Status = safeStatus,
                     ScanTime = timeStr
-                });
+                };
+                _allHistory.Add(newItem);
+                if (dayKey == _currentDayKey)
+                {
+                    _todayHistory.Add(newItem);
+                }
 
                 if (addToTodayGrid && dayKey == _currentDayKey)
                 {
@@ -905,7 +903,6 @@ namespace WFAAutoScanData
                         TrangThai = safeStatus
                     });
                 }
-
                 ProtectHistoryAttributes();
             }
             catch { }
@@ -917,8 +914,9 @@ namespace WFAAutoScanData
             {
                 Directory.CreateDirectory(HistoryFolderC);
                 Directory.CreateDirectory(HiddenBackupFolder);
+                string mainFile = CurrentHistoryFileC;
+                string backupFile = CurrentHiddenBackupFile;
 
-                // Chuyển toàn bộ danh sách thành các dòng có chữ ký HMAC và mã hóa AES
                 var encryptedLines = _allHistory.Select(x =>
                 {
                     string raw = $"{x.DateKey}|{x.Code}|{x.Status}|{x.ScanTime ?? string.Empty}";
@@ -928,11 +926,8 @@ namespace WFAAutoScanData
 
                 lock (_fileWriteLock)
                 {
-                    // Tạm gỡ thuộc tính ReadOnly/Hidden nếu cần
-                    if (File.Exists(HistoryAllFileC)) File.SetAttributes(HistoryAllFileC, FileAttributes.Normal);
-                    if (File.Exists(HiddenBackupFile)) File.SetAttributes(HiddenBackupFile, FileAttributes.Normal);
-
-                    // Ghi đè vào file chính qua Stream đang khóa
+                    if (File.Exists(mainFile)) File.SetAttributes(mainFile, FileAttributes.Normal);
+                    if (File.Exists(backupFile)) File.SetAttributes(backupFile, FileAttributes.Normal);
                     if (_historyFileLock != null && _historyFileLock.CanWrite)
                     {
                         _historyFileLock.SetLength(0);
@@ -946,28 +941,17 @@ namespace WFAAutoScanData
                     }
                     else
                     {
-                        File.WriteAllLines(HistoryAllFileC, encryptedLines, Encoding.UTF8);
+                        File.WriteAllLines(mainFile, encryptedLines, Encoding.UTF8);
                     }
-
-                    // Ghi đè sang bản sao dự phòng
-                    try { File.WriteAllLines(HiddenBackupFile, encryptedLines, Encoding.UTF8); } catch { }
+                    try { File.WriteAllLines(backupFile, encryptedLines, Encoding.UTF8); } catch { }
                 }
-
                 ProtectHistoryAttributes();
             }
             catch { }
         }
-
         #endregion
 
         #region 9. Xuất Báo Cáo Excel
-
-        /// <summary>
-        /// Xuất danh sách các tem hiện đang nợ ra Excel kèm theo Ngày/Giờ phát hiện quét thiếu
-        /// </summary>
-        /// <summary>
-        /// DẠNG 1: Nút dưới chân Form (btnExportDebt) — Xuất nhanh danh sách tem nợ của ca/ngày HÔM NAY
-        /// </summary>
         private async void ExportPendingDebtExcel()
         {
             if (!ConfirmActionPassword("Xuất tem nợ hôm nay"))
@@ -975,14 +959,12 @@ namespace WFAAutoScanData
                 txtManualTest?.Focus();
                 return;
             }
-
             if (_pendingDebts.Count == 0)
             {
                 MessageBox.Show(this, "Hôm nay không có tem nào đang nợ!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 txtManualTest?.Focus();
                 return;
             }
-
             using (var sfd = new SaveFileDialog
             {
                 Filter = "Excel Workbook (*.xlsx)|*.xlsx",
@@ -994,12 +976,9 @@ namespace WFAAutoScanData
                     txtManualTest?.Focus();
                     return;
                 }
-
                 string savePath = sfd.FileName;
-                // Chụp lại danh sách dữ liệu hiện tại (Snapshot)
                 var debtList = _pendingDebts.ToList();
 
-                // 👉 KÍCH HOẠT XOAY LOADING TRÊN NÚT BẤM
                 await RunWithButtonLoadingAsync(btnExportDebt, "Đang xuất nợ", () =>
                 {
                     using (var wb = new XLWorkbook())
@@ -1026,99 +1005,72 @@ namespace WFAAutoScanData
                         {
                             ws.Cell(r, 1).Value = stt++;
                             ws.Cell(r, 2).Value = kvp.Key;
-                            // 👉 Hiển thị đầy đủ Ngày + Giờ phát sinh nợ
                             ws.Cell(r, 3).Value = !string.IsNullOrWhiteSpace(kvp.Value.ThoiGian)
                                 ? kvp.Value.ThoiGian
                                 : DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss");
                             ws.Cell(r, 4).Value = "Đang nợ";
-
                             ws.Cell(r, 4).Style.Font.Bold = true;
                             ws.Cell(r, 4).Style.Font.FontColor = XLColor.FromHtml("#C0392B");
-
                             ws.Cell(r, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
                             ws.Cell(r, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
                             ws.Cell(r, 3).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
                             ws.Cell(r, 4).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-
                             if (r % 2 == 1)
                                 ws.Range(r, 1, r, 4).Style.Fill.BackgroundColor = XLColor.FromHtml("#FDEDEC");
-
                             ws.Row(r).Height = 20;
                             r++;
                         }
-
                         int lastRow = Math.Max(1, r - 1);
                         var table = ws.Range(1, 1, lastRow, 4);
                         table.Style.Font.FontName = "Segoe UI";
                         table.Style.Font.FontSize = 10;
                         table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-
                         table.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
                         table.Style.Border.OutsideBorderColor = XLColor.FromHtml("#BFBFBF");
                         table.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
                         table.Style.Border.InsideBorderColor = XLColor.FromHtml("#D9D9D9");
-
                         ws.SheetView.FreezeRows(1);
                         ws.Range(1, 1, lastRow, 4).SetAutoFilter();
-
                         ws.Columns(1, 4).AdjustToContents();
                         foreach (var col in ws.Columns(1, 4))
                             col.Width += 4;
-
                         wb.SaveAs(savePath);
                     }
                 });
-
                 MessageBox.Show(this, $"Đã xuất danh sách {_pendingDebts.Count} tem nợ hôm nay thành công!", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 txtManualTest?.Focus();
             }
         }
 
-        /// <summary>
-        /// DẠNG 2: Nút cạnh lọc ngày (btnExportDebtByDate) — Lọc và xuất tem nợ từ Ngày A đến Ngày B
-        /// </summary>
         private async void ExportDebtByDateRangeExcel()
         {
             DateTime fromDate = dtpFromDate != null ? dtpFromDate.Value.Date : DateTime.Today;
             DateTime toDate = dtpToDate != null ? dtpToDate.Value.Date : DateTime.Today;
             DateTime today = DateTime.Today;
-
             if (toDate > today)
             {
                 MessageBox.Show(this, $"Ngày kết thúc lọc nợ không được lớn hơn ngày hiện tại ({today:dd/MM/yyyy}).", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 dtpToDate?.Focus();
                 return;
             }
-
             if (fromDate > toDate)
             {
                 MessageBox.Show(this, "Ngày bắt đầu không được lớn hơn ngày kết thúc.", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 dtpFromDate?.Focus();
                 return;
             }
-
             string fromKey = fromDate.ToString("yyyyMMdd");
             string toKey = toDate.ToString("yyyyMMdd");
             string fromDisplay = fromDate.ToString("dd/MM/yyyy");
             string toDisplay = toDate.ToString("dd/MM/yyyy");
-
             if (!ConfirmActionPassword($"Xuất tem nợ từ {fromDisplay} đến {toDisplay}"))
             {
                 txtManualTest?.Focus();
                 return;
             }
 
-            // Lọc các dòng nợ chưa trả (no_tem) trong khoảng ngày
-            var filteredDebts = (_allHistory ?? new List<HistoryItem>())
-                .Where(x =>
-                {
-                    if (string.IsNullOrWhiteSpace(x.DateKey)) return false;
-                    string key = x.DateKey.Trim();
-                    bool inDateRange = string.CompareOrdinal(key, fromKey) >= 0 && string.CompareOrdinal(key, toKey) <= 0;
-                    bool isPendingDebt = string.Equals(x.Status, "no_tem", StringComparison.OrdinalIgnoreCase);
-                    return inDateRange && isPendingDebt;
-                })
-                .OrderBy(x => x.DateKey)
+            var filteredDebts = LoadHistoryForDateRange(fromDate, toDate)
+                .Where(x => string.Equals(x.Status, "no_tem", StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
             if (filteredDebts.Count == 0)
@@ -1139,17 +1091,13 @@ namespace WFAAutoScanData
                     txtManualTest?.Focus();
                     return;
                 }
-
                 string savePath = sfd.FileName;
 
-                // 👉 KÍCH HOẠT XOAY LOADING TRÊN NÚT BẤM
                 await RunWithButtonLoadingAsync(btnExportDebtByDate, "Đang lọc nợ", () =>
                 {
                     using (var wb = new XLWorkbook())
                     {
                         var ws = wb.Worksheets.Add("TemDangNo");
-
-                        // Chuẩn hóa đúng 4 cột đồng nhất: STT | Mã tem nợ | Thời gian quét thiếu | Trạng thái
                         ws.Cell(1, 1).Value = "STT";
                         ws.Cell(1, 2).Value = "Mã tem nợ";
                         ws.Cell(1, 3).Value = "Thời gian quét thiếu";
@@ -1169,7 +1117,6 @@ namespace WFAAutoScanData
                         int stt = 1;
                         foreach (var item in filteredDebts)
                         {
-                            // Ưu tiên mốc ScanTime đầy đủ (dd/MM/yyyy HH:mm:ss)
                             string scanTime = !string.IsNullOrWhiteSpace(item.ScanTime)
                                 ? item.ScanTime
                                 : BarcodeHelper.FormatDateKeyForExcel(item.DateKey);
@@ -1178,48 +1125,39 @@ namespace WFAAutoScanData
                             ws.Cell(r, 2).Value = item.Code;
                             ws.Cell(r, 3).Value = scanTime;
                             ws.Cell(r, 4).Value = "Đang nợ";
-
                             ws.Cell(r, 4).Style.Font.Bold = true;
                             ws.Cell(r, 4).Style.Font.FontColor = XLColor.FromHtml("#C0392B");
-
                             ws.Cell(r, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
                             ws.Cell(r, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
                             ws.Cell(r, 3).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
                             ws.Cell(r, 4).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-
                             if (r % 2 == 1)
                                 ws.Range(r, 1, r, 4).Style.Fill.BackgroundColor = XLColor.FromHtml("#FDEDEC");
-
                             ws.Row(r).Height = 20;
                             r++;
                         }
-
                         int lastRow = Math.Max(1, r - 1);
                         var table = ws.Range(1, 1, lastRow, 4);
                         table.Style.Font.FontName = "Segoe UI";
                         table.Style.Font.FontSize = 10;
                         table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-
                         table.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
                         table.Style.Border.OutsideBorderColor = XLColor.FromHtml("#BFBFBF");
                         table.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
                         table.Style.Border.InsideBorderColor = XLColor.FromHtml("#D9D9D9");
-
                         ws.SheetView.FreezeRows(1);
                         ws.Range(1, 1, lastRow, 4).SetAutoFilter();
-
                         ws.Columns(1, 4).AdjustToContents();
                         foreach (var col in ws.Columns(1, 4))
                             col.Width += 4;
-
                         wb.SaveAs(savePath);
                     }
                 });
-
                 MessageBox.Show(this, $"Đã lọc và xuất thành công {filteredDebts.Count} tem nợ ra Excel!", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 txtManualTest?.Focus();
             }
         }
+
         private async void ExportExcel()
         {
             if (!ConfirmActionPassword("Xuất Excel"))
@@ -1227,24 +1165,20 @@ namespace WFAAutoScanData
                 txtManualTest.Focus();
                 return;
             }
-
             string todayKey = DateTime.Today.ToString("yyyyMMdd");
             string todayDisplay = DateTime.Today.ToString("dd/MM/yyyy");
-
             var todayItems = (_allHistory ?? new List<HistoryItem>())
                 .Where(x => string.Equals(x.DateKey?.Trim(), todayKey, StringComparison.Ordinal))
                 .ToList();
 
             bool useRowsFallback = todayItems.Count == 0 && _rows != null && _rows.Count > 0;
             int totalCount = useRowsFallback ? _rows.Count : todayItems.Count;
-
             if (totalCount == 0)
             {
                 MessageBox.Show(this, "Chưa có dữ liệu của ngày hôm nay để xuất Excel.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 txtManualTest.Focus();
                 return;
             }
-
             using (var sfd = new SaveFileDialog
             {
                 Filter = "Excel Workbook (*.xlsx)|*.xlsx",
@@ -1256,23 +1190,16 @@ namespace WFAAutoScanData
                     txtManualTest.Focus();
                     return;
                 }
-
                 string savePath = sfd.FileName;
-
-                // Chụp lại bản sao dữ liệu (Snapshot) để an toàn đa luồng khi ghi file
                 var rowsSnapshot = useRowsFallback ? _rows.ToList() : null;
                 var todaySnapshot = !useRowsFallback ? todayItems.ToList() : null;
 
-                // 👉 KÍCH HOẠT XOAY LOADING TRÊN NÚT VÀ CHẠY NGẦM KHÔNG ĐƠ UI
                 await RunWithButtonLoadingAsync(btnExportExcel, "Đang xuất Excel", () =>
                 {
                     using (var wb = new XLWorkbook())
                     {
                         var ws = wb.Worksheets.Add("DanhSachMa");
-
-                        // Gom gọn chuẩn 5 cột: Thời gian quét (gồm Ngày + Giờ) | STT | Mã đơn | Mã tem | Trạng thái
                         var headers = new List<string> { "Thời gian quét", "STT", "Mã đơn", "Mã tem", "Trạng thái" };
-
                         int lastCol = headers.Count;
                         int colThoiGian = 1;
                         int colStt = 2;
@@ -1311,7 +1238,6 @@ namespace WFAAutoScanData
                                 var row = rowsSnapshot[i];
                                 sttValue = row.STT > 0 ? row.STT : i + 1;
                                 maDon = row.MaDon;
-                                // Lấy trực tiếp mốc thời gian Ngày + Giờ quét thực tế
                                 scanTime = !string.IsNullOrWhiteSpace(row.ThoiGian) ? row.ThoiGian : todayDisplay;
                                 code = row.MaTem;
                                 status = row.TrangThai;
@@ -1323,18 +1249,13 @@ namespace WFAAutoScanData
                                 if (string.IsNullOrEmpty(maDon)) maDon = item.Code;
                                 code = item.Code;
                                 status = item.Status;
-
-                                // Lấy mốc ScanTime thực tế (dd/MM/yyyy HH:mm:ss)
-                                scanTime = !string.IsNullOrWhiteSpace(item.ScanTime)
-                                    ? item.ScanTime
-                                    : todayDisplay;
+                                scanTime = !string.IsNullOrWhiteSpace(item.ScanTime) ? item.ScanTime : todayDisplay;
 
                                 if (string.Equals(status, "no_tem", StringComparison.OrdinalIgnoreCase)) status = "Nợ tem";
                                 else if (string.Equals(status, "TraNo_OK", StringComparison.OrdinalIgnoreCase)) status = "Đã trả nợ";
                                 else if (string.Equals(status, "ok", StringComparison.OrdinalIgnoreCase)) status = "OK";
                             }
 
-                            // 👉 GHI ĐẦY ĐỦ CẢ NGÀY VÀ GIỜ (dd/MM/yyyy HH:mm:ss) VÀO CỘT 1
                             ws.Cell(r, colThoiGian).Value = scanTime;
                             ws.Cell(r, colStt).Value = sttValue;
                             ws.Cell(r, colMaDon).Value = maDon;
@@ -1347,7 +1268,6 @@ namespace WFAAutoScanData
 
                             bool isOk = string.Equals(status?.Trim(), "OK", StringComparison.OrdinalIgnoreCase) ||
                                         string.Equals(status?.Trim(), "Đã trả nợ", StringComparison.OrdinalIgnoreCase);
-
                             var statusCell = ws.Cell(r, colTrangThai);
                             statusCell.Style.Font.Bold = true;
                             statusCell.Style.Font.FontColor = XLColor.FromHtml(isOk ? "#1E7E34" : "#C0392B");
@@ -1363,11 +1283,9 @@ namespace WFAAutoScanData
                         table.Style.Border.OutsideBorderColor = XLColor.FromHtml("#BFBFBF");
                         table.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
                         table.Style.Border.InsideBorderColor = XLColor.FromHtml("#D9D9D9");
-
                         ws.Range(1, 1, lastRow, lastCol).SetAutoFilter();
                         ws.SheetView.FreezeRows(1);
                         ws.Columns(1, lastCol).AdjustToContents();
-
                         foreach (var col in ws.Columns(1, lastCol))
                             col.Width += 4;
 
@@ -1376,57 +1294,41 @@ namespace WFAAutoScanData
                             ws.Column(colMaTem).Width = 85;
                             ws.Column(colMaTem).Style.Alignment.WrapText = true;
                         }
-
                         wb.SaveAs(savePath);
                     }
                 });
-
                 MessageBox.Show(this, $"Xuất Excel ngày {todayDisplay} thành công!", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 txtManualTest.Focus();
             }
         }
+
         private async void ExportAllHistoryExcel()
         {
             DateTime fromDate = dtpFromDate != null ? dtpFromDate.Value.Date : DateTime.Today;
             DateTime toDate = dtpToDate != null ? dtpToDate.Value.Date : DateTime.Today;
             DateTime today = DateTime.Today;
-
             if (toDate > today)
             {
                 MessageBox.Show(this, $"Ngày kết thúc không được lớn hơn ngày hiện tại ({today:dd/MM/yyyy}).", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 dtpToDate?.Focus();
                 return;
             }
-
             if (fromDate > toDate)
             {
                 MessageBox.Show(this, "Ngày bắt đầu (Từ ngày) không được lớn hơn ngày kết thúc (Đến ngày).", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 dtpFromDate?.Focus();
                 return;
             }
-
-            string fromKey = fromDate.ToString("yyyyMMdd");
-            string toKey = toDate.ToString("yyyyMMdd");
             string fromDisplay = fromDate.ToString("dd/MM/yyyy");
             string toDisplay = toDate.ToString("dd/MM/yyyy");
 
-            // 1. Xác nhận mật khẩu quản trị (chỉ hỏi 1 lần)
             if (!ConfirmActionPassword($"Xuất lịch sử từ {fromDisplay} đến {toDisplay}"))
             {
                 txtManualTest?.Focus();
                 return;
             }
 
-            // 2. Lọc dữ liệu theo khoảng ngày đã chọn
-            var filteredHistory = (_allHistory ?? new List<HistoryItem>())
-                .Where(x =>
-                {
-                    if (string.IsNullOrWhiteSpace(x.DateKey)) return false;
-                    string key = x.DateKey.Trim();
-                    return string.CompareOrdinal(key, fromKey) >= 0 && string.CompareOrdinal(key, toKey) <= 0;
-                })
-                .OrderBy(x => x.DateKey)
-                .ToList();
+            var filteredHistory = LoadHistoryForDateRange(fromDate, toDate);
 
             if (filteredHistory.Count == 0)
             {
@@ -1438,7 +1340,7 @@ namespace WFAAutoScanData
             using (var sfd = new SaveFileDialog
             {
                 Filter = "Excel Workbook (*.xlsx)|*.xlsx",
-                FileName = $"LichSuQuet_{fromKey}_{toKey}_{DateTime.Now:HHmmss}.xlsx"
+                FileName = $"LichSuQuet_{fromDate:yyyyMMdd}_{toDate:yyyyMMdd}_{DateTime.Now:HHmmss}.xlsx"
             })
             {
                 if (sfd.ShowDialog(this) != DialogResult.OK)
@@ -1446,17 +1348,13 @@ namespace WFAAutoScanData
                     txtManualTest?.Focus();
                     return;
                 }
-
                 string savePath = sfd.FileName;
 
-                // 👉 KÍCH HOẠT XOAY LOADING TRÊN NÚT VÀ CHẠY NGẦM KHÔNG ĐƠ UI
                 await RunWithButtonLoadingAsync(btnExportExcelHistory, "Đang xuất lịch sử", () =>
                 {
                     using (var wb = new XLWorkbook())
                     {
                         var ws = wb.Worksheets.Add("History");
-
-                        // Tiêu đề cột 1 đổi thành "Thời gian quét" (chứa cả Ngày + Giờ)
                         ws.Cell(1, 1).Value = "Thời gian quét";
                         ws.Cell(1, 2).Value = "Mã đơn";
                         ws.Cell(1, 3).Value = "Mã tem";
@@ -1477,13 +1375,11 @@ namespace WFAAutoScanData
                         {
                             string maDon = BarcodeHelper.ExtractCodeKey(item.Code);
                             if (string.IsNullOrEmpty(maDon)) maDon = item.Code;
-
                             string statusText = item.Status;
                             if (string.Equals(statusText, "no_tem", StringComparison.OrdinalIgnoreCase)) statusText = "Nợ tem";
                             else if (string.Equals(statusText, "TraNo_OK", StringComparison.OrdinalIgnoreCase)) statusText = "Đã trả nợ";
                             else if (string.Equals(statusText, "ok", StringComparison.OrdinalIgnoreCase)) statusText = "OK";
 
-                            // 👉 ƯU TIÊN LẤY MỐC GIỜ QUÉT THỰC TẾ (dd/MM/yyyy HH:mm:ss), NẾU DỮ LIỆU CŨ THÌ LẤY NGÀY
                             string scanTime = !string.IsNullOrWhiteSpace(item.ScanTime)
                                 ? item.ScanTime
                                 : BarcodeHelper.FormatDateKeyForExcel(item.DateKey);
@@ -1495,7 +1391,6 @@ namespace WFAAutoScanData
 
                             bool isOk = string.Equals(item.Status?.Trim(), "ok", StringComparison.OrdinalIgnoreCase) ||
                                         string.Equals(item.Status?.Trim(), "TraNo_OK", StringComparison.OrdinalIgnoreCase);
-
                             var statusCell = ws.Cell(rowIdx, 4);
                             statusCell.Style.Font.Bold = true;
                             statusCell.Style.Font.FontColor = XLColor.FromHtml(isOk ? "#1E7E34" : "#C0392B");
@@ -1504,7 +1399,6 @@ namespace WFAAutoScanData
                             {
                                 ws.Range(rowIdx, 1, rowIdx, 4).Style.Fill.BackgroundColor = XLColor.FromHtml("#F2F6FA");
                             }
-
                             ws.Row(rowIdx).Height = 20;
                             rowIdx++;
                         }
@@ -1515,7 +1409,6 @@ namespace WFAAutoScanData
                         table.Style.Font.FontSize = 10;
                         table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
 
-                        // Căn giữa thời gian, mã đơn, trạng thái; căn trái mã tem dài
                         ws.Range(2, 1, lastRow, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
                         ws.Range(2, 2, lastRow, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
                         ws.Range(2, 3, lastRow, 3).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
@@ -1525,135 +1418,181 @@ namespace WFAAutoScanData
                         table.Style.Border.OutsideBorderColor = XLColor.FromHtml("#BFBFBF");
                         table.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
                         table.Style.Border.InsideBorderColor = XLColor.FromHtml("#D9D9D9");
-
                         ws.SheetView.FreezeRows(1);
                         ws.Range(1, 1, lastRow, 4).SetAutoFilter();
 
-                        // Tự động căn chỉnh bề rộng cột vừa vặn dữ liệu Ngày + Giờ
                         ws.Columns(1, 4).AdjustToContents();
                         foreach (var col in ws.Columns(1, 4))
                             col.Width += 4;
-
                         wb.SaveAs(savePath);
                     }
                 });
-
                 MessageBox.Show(this, $"Xuất Excel thành công!\nKhoảng: {fromDisplay} - {toDisplay}\nTổng cộng: {filteredHistory.Count} dòng.", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 txtManualTest?.Focus();
             }
         }
 
+        /// <summary>
+        /// Nạp và giải mã dữ liệu lịch sử từ các file năm tương ứng trong khoảng từ fromDate đến toDate (Đã xử lý tránh IOException tranh chấp tệp)
+        /// </summary>
+        private List<HistoryItem> LoadHistoryForDateRange(DateTime fromDate, DateTime toDate)
+        {
+            // 👉 1. TẠM THỜI GIẢI PHÓNG KHÓA để chương trình có thể đọc nội dung file mà không bị báo lỗi tranh chấp (IOException)
+            _historyFileLock?.Dispose();
+            _historyFileLock = null;
+
+            var result = new List<HistoryItem>();
+            int startYear = fromDate.Year;
+            int endYear = toDate.Year;
+            string fromKey = fromDate.ToString("yyyyMMdd");
+            string toKey = toDate.ToString("yyyyMMdd");
+
+            for (int y = startYear; y <= endYear; y++)
+            {
+                string filePath = GetHistoryFileC(y);
+                if (!File.Exists(filePath)) continue;
+                try
+                {
+                    foreach (string rawLine in File.ReadLines(filePath, Encoding.UTF8))
+                    {
+                        if (string.IsNullOrWhiteSpace(rawLine)) continue;
+                        string decrypted = HistorySecurity.DecryptLine(rawLine);
+                        if (decrypted == null) continue;
+                        var parts = decrypted.Split('|');
+                        if (parts.Length < 3) continue;
+
+                        string dateKey = parts[0]?.Trim();
+                        if (string.CompareOrdinal(dateKey, fromKey) < 0 || string.CompareOrdinal(dateKey, toKey) > 0)
+                            continue;
+
+                        string code = parts[1]?.Trim();
+                        string status = parts[2]?.Trim();
+                        string scanTime = parts.Length >= 4 ? parts[3]?.Trim() : BarcodeHelper.FormatDateKeyForExcel(dateKey);
+
+                        result.Add(new HistoryItem
+                        {
+                            DateKey = dateKey,
+                            Code = code,
+                            Status = status,
+                            ScanTime = scanTime
+                        });
+                    }
+                }
+                catch { }
+            }
+
+            // 👉 2. LẬP TỨC KHÓA BẢO VỆ LẠI TỆP SAU KHI ĐÃ ĐỌC XONG ĐỂ TIẾP TỤC CHỐNG XÓA/SỬA
+            LockHistoryFileFromDeletion();
+
+            return result.OrderBy(x => x.DateKey).ThenBy(x => x.ScanTime).ToList();
+        }
+
         #endregion
 
         #region Cụm Bảo Vệ File Lịch Sử 3 Lớp
-        /// <summary>
-        /// LỚP 3: Kiểm tra tính toàn vẹn và tự động khôi phục từ bản sao ngầm nếu file ổ C bị xóa
-        /// </summary>
         private void EnsureHistoryIntegrity(bool forceRestoreFromBackup = false)
         {
             try
             {
                 Directory.CreateDirectory(HistoryFolderC);
                 Directory.CreateDirectory(HiddenBackupFolder);
+                string mainFile = CurrentHistoryFileC;
+                string backupFile = CurrentHiddenBackupFile;
 
-                // 👉 BƯỚC QUAN TRỌNG: Tạm thời gỡ bỏ thuộc tính Ẩn/Hệ thống của cả 2 file về Normal
-                // giúp ứng dụng có toàn quyền đọc/ghi/copy mà không bị Windows chặn quyền (UnauthorizedAccessException)
-                if (File.Exists(HistoryAllFileC))
-                    File.SetAttributes(HistoryAllFileC, FileAttributes.Normal);
-                if (File.Exists(HiddenBackupFile))
-                    File.SetAttributes(HiddenBackupFile, FileAttributes.Normal);
+                if (File.Exists(mainFile)) File.SetAttributes(mainFile, FileAttributes.Normal);
+                if (File.Exists(backupFile)) File.SetAttributes(backupFile, FileAttributes.Normal);
 
-                bool mainExists = File.Exists(HistoryAllFileC) && new FileInfo(HistoryAllFileC).Length > 0;
-                bool backupExists = File.Exists(HiddenBackupFile) && new FileInfo(HiddenBackupFile).Length > 0;
+                bool mainExists = File.Exists(mainFile) && new FileInfo(mainFile).Length > 0;
+                bool backupExists = File.Exists(backupFile) && new FileInfo(backupFile).Length > 0;
 
-                // Nếu cưỡng bức khôi phục (Phát hiện can thiệp sửa tệp)
                 if (forceRestoreFromBackup && backupExists)
                 {
                     _historyFileLock?.Dispose();
                     _historyFileLock = null;
-
-                    File.Copy(HiddenBackupFile, HistoryAllFileC, true);
-
+                    File.Copy(backupFile, mainFile, true);
                     LockHistoryFileFromDeletion();
                     LoadHistoryFromC();
                     return;
                 }
 
-                // Nếu file chính ở ổ C bị xóa nhưng file backup ngầm vẫn còn -> Khôi phục lại ngay lập tức
                 if (!mainExists && backupExists)
                 {
-                    File.Copy(HiddenBackupFile, HistoryAllFileC, true);
+                    File.Copy(backupFile, mainFile, true);
                 }
-                // Nếu file chính còn nguyên nhưng backup trống -> Đồng bộ ngược lại sang backup
                 else if (mainExists && !backupExists)
                 {
-                    File.Copy(HistoryAllFileC, HiddenBackupFile, true);
+                    File.Copy(mainFile, backupFile, true);
                 }
-
-                // 👉 Sau khi đã xử lý copy/phục hồi xong, khóa ẩn tệp hệ thống lại để bảo vệ
                 ProtectHistoryAttributes();
             }
             catch { }
         }
 
-
-        /// <summary>
-        /// Lớp 1: Khóa file độc quyền chống Sửa và chống Xóa khi app đang chạy
-        /// (FileShare.Read: Cho phép đọc nhưng CẤM TUYỆT ĐỐI ghi đè từ bên ngoài)
-        /// </summary>
         private void LockHistoryFileFromDeletion()
         {
             try
             {
-                if (!File.Exists(HistoryAllFileC))
+                string mainFile = CurrentHistoryFileC;
+                if (!File.Exists(mainFile))
                 {
-                    File.WriteAllText(HistoryAllFileC, "", Encoding.UTF8);
+                    File.WriteAllText(mainFile, "", Encoding.UTF8);
                 }
-
                 _historyFileLock?.Dispose();
-
-                // Mở file và giữ luồng độc quyền ghi
                 _historyFileLock = new FileStream(
-                    HistoryAllFileC,
+                    mainFile,
                     FileMode.OpenOrCreate,
                     FileAccess.ReadWrite,
-                    FileShare.Read // 👉 Bên ngoài mở Notepad xem được nhưng CẤM LƯU / CẤM SỬA
+                    FileShare.Read
                 );
             }
             catch { }
         }
 
-
-        /// <summary>
-        /// LỚP 2: Đặt thuộc tính Ẩn + Tệp hệ thống (Hidden + System)
-        /// </summary>
         private void ProtectHistoryAttributes()
         {
             try
             {
-                if (File.Exists(HistoryAllFileC))
-                {
-                    File.SetAttributes(HistoryAllFileC, FileAttributes.Hidden | FileAttributes.System);
-                }
+                string mainFile = CurrentHistoryFileC;
+                string backupFile = CurrentHiddenBackupFile;
+                if (File.Exists(mainFile))
+                    File.SetAttributes(mainFile, FileAttributes.Hidden | FileAttributes.System);
                 if (Directory.Exists(HistoryFolderC))
                 {
                     var dir = new DirectoryInfo(HistoryFolderC);
                     dir.Attributes |= FileAttributes.Hidden | FileAttributes.System;
                 }
-
-                // Ẩn luôn file backup trong ProgramData
-                if (File.Exists(HiddenBackupFile))
-                {
-                    File.SetAttributes(HiddenBackupFile, FileAttributes.Hidden | FileAttributes.System);
-                }
+                if (File.Exists(backupFile))
+                    File.SetAttributes(backupFile, FileAttributes.Hidden | FileAttributes.System);
             }
             catch { }
         }
 
+        private void MigrateLegacyHistoryFileIfNeeded()
+        {
+            try
+            {
+                string legacyFile = Path.Combine(HistoryFolderC, "history_all.txt");
+                string targetFile = CurrentHistoryFileC;
+
+                if (File.Exists(legacyFile) && !File.Exists(targetFile))
+                {
+                    File.SetAttributes(legacyFile, FileAttributes.Normal);
+                    File.Move(legacyFile, targetFile);
+                }
+
+                string legacyBackup = Path.Combine(HiddenBackupFolder, "history_backup.bak");
+                string targetBackup = CurrentHiddenBackupFile;
+                if (File.Exists(legacyBackup) && !File.Exists(targetBackup))
+                {
+                    File.SetAttributes(legacyBackup, FileAttributes.Normal);
+                    File.Move(legacyBackup, targetBackup);
+                }
+            }
+            catch { }
+        }
         #endregion
 
         #region Các Sự Kiện Giao Diện Khác & Báo Động
-
         private bool ConfirmActionPassword(string actionName)
         {
             using (var dlg = new Form
@@ -1671,7 +1610,6 @@ namespace WFAAutoScanData
                 var txt = new TextBox { Left = 16, Top = 42, Width = 290, UseSystemPasswordChar = true };
                 var btnOk = new Button { Text = "Xác nhận", Left = 138, Top = 78, Width = 80, DialogResult = DialogResult.OK };
                 var btnCancel = new Button { Text = "Hủy", Left = 226, Top = 78, Width = 80, DialogResult = DialogResult.Cancel };
-
                 dlg.Controls.AddRange(new Control[] { lbl, txt, btnOk, btnCancel });
                 dlg.AcceptButton = btnOk;
                 dlg.CancelButton = btnCancel;
@@ -1698,7 +1636,6 @@ namespace WFAAutoScanData
         private void Main_Shown_AutoStart(object sender, EventArgs e)
         {
             if (_autoStarted) return;
-
             if (_requireManualStart)
             {
                 _isStarted = false;
@@ -1707,9 +1644,7 @@ namespace WFAAutoScanData
                 txtManualTest.Focus();
                 return;
             }
-
             if (!RefreshLicenseState(promptIfInvalid: false)) return;
-
             _autoStarted = true;
             if (!_isStarted)
             {
@@ -1722,7 +1657,6 @@ namespace WFAAutoScanData
             if (!_isStarted || _isStoppedByError) return;
             string newPort = GetSelectedComPort();
             if (string.IsNullOrWhiteSpace(newPort)) return;
-
             try
             {
                 _comScanner.Start(newPort, DefaultScannerBaudRate);
@@ -1737,13 +1671,10 @@ namespace WFAAutoScanData
         private void TxtManualTest_KeyDown(object sender, KeyEventArgs e)
         {
             if (e.KeyCode != Keys.Enter) return;
-
             e.SuppressKeyPress = true;
             e.Handled = true;
-
             string code = txtManualTest.Text.Trim();
             if (string.IsNullOrEmpty(code)) return;
-
             if (!_isStarted)
             {
                 if (_requireManualStart)
@@ -1756,13 +1687,11 @@ namespace WFAAutoScanData
                 }
                 return;
             }
-
             if (_isStoppedByError)
             {
                 MessageBox.Show(this, "Hệ thống đang dừng do phát hiện tem lỗi hoặc trùng mã. Vui lòng xử lý và bấm 'Tiếp tục'.", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-
             txtManualTest.Clear();
             HandleCode(code);
         }
@@ -1772,13 +1701,10 @@ namespace WFAAutoScanData
             if (numTimeoutSec == null) return;
             if (numTimeoutSec.Maximum < _uiPrefs.DelaySeconds)
                 numTimeoutSec.Maximum = Math.Max(numTimeoutSec.Maximum, 100000);
-
             decimal clamped = Math.Min(numTimeoutSec.Maximum, Math.Max(numTimeoutSec.Minimum, _uiPrefs.DelaySeconds));
-
             _suppressDelaySecondsEvent = true;
             numTimeoutSec.Value = clamped;
             _suppressDelaySecondsEvent = false;
-
             numTimeoutSec.ValueChanged -= numTimeoutSec_ValueChanged;
             numTimeoutSec.ValueChanged += numTimeoutSec_ValueChanged;
         }
@@ -1794,13 +1720,10 @@ namespace WFAAutoScanData
         {
             _uiPrefs = UiSettingsStore.Load();
             _showScanTimeColumn = _uiPrefs.ShowScanTime;
-
             if (chkShowScanTime == null) return;
-
             _suppressShowScanTimeEvent = true;
             chkShowScanTime.Checked = _showScanTimeColumn;
             _suppressShowScanTimeEvent = false;
-
             chkShowScanTime.CheckedChanged -= chkShowScanTime_CheckedChanged;
             chkShowScanTime.CheckedChanged += chkShowScanTime_CheckedChanged;
         }
@@ -1819,7 +1742,6 @@ namespace WFAAutoScanData
             _showScanTimeColumn = chkShowScanTime.Checked;
             _uiPrefs.ShowScanTime = _showScanTimeColumn;
             PersistUiPrefs("Scan");
-
             SetupGridColumns();
             dgvScanned.Refresh();
         }
@@ -1832,11 +1754,9 @@ namespace WFAAutoScanData
                 _suppressDelayEvent = true;
                 chkEnableDelay.Checked = !_showDelaySetting;
                 _suppressDelayEvent = false;
-
                 chkEnableDelay.CheckedChanged -= chkEnableDelay_CheckedChanged;
                 chkEnableDelay.CheckedChanged += chkEnableDelay_CheckedChanged;
             }
-
             SetDelayControlsVisible(_showDelaySetting, saveToDisk: false);
         }
 
@@ -1844,17 +1764,14 @@ namespace WFAAutoScanData
         {
             _showDelaySetting = visible;
             _uiPrefs.ShowDelaySetting = visible;
-
             if (lblTimeout != null) lblTimeout.Visible = visible;
             if (numTimeoutSec != null) numTimeoutSec.Visible = visible;
-
             if (chkEnableDelay != null)
             {
                 _suppressDelayEvent = true;
                 chkEnableDelay.Checked = !visible;
                 _suppressDelayEvent = false;
             }
-
             if (saveToDisk) PersistUiPrefs("Delay");
         }
 
@@ -1871,7 +1788,6 @@ namespace WFAAutoScanData
             _suppressAutoStartEvent = true;
             chkAutoStart.Checked = StartupManager.IsEnabled();
             _suppressAutoStartEvent = false;
-
             chkAutoStart.CheckedChanged -= chkAutoStart_CheckedChanged;
             chkAutoStart.CheckedChanged += chkAutoStart_CheckedChanged;
         }
@@ -1879,18 +1795,15 @@ namespace WFAAutoScanData
         private void chkAutoStart_CheckedChanged(object sender, EventArgs e)
         {
             if (_suppressAutoStartEvent) return;
-
             bool enable = chkAutoStart.Checked;
             if (!StartupManager.SetEnabled(enable, out string error))
             {
                 _suppressAutoStartEvent = true;
                 chkAutoStart.Checked = !enable;
                 _suppressAutoStartEvent = false;
-
                 MessageBox.Show(this, $"Không cập nhật được tự khởi động: {error}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-
             SetRunningStatus(enable ? "Đã bật tự khởi động cùng Windows" : "Đã tắt tự khởi động cùng Windows");
         }
 
@@ -1918,7 +1831,6 @@ namespace WFAAutoScanData
                 var lblMachine = new Label { Left = 16, Top = 44, Width = 68, Height = 22, TextAlign = ContentAlignment.MiddleLeft, Text = "Mã máy:" };
                 var txtMachineId = new TextBox { Left = 84, Top = 44, Width = 175, ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = dlg.BackColor, Font = new Font("Consolas", 9.5F, FontStyle.Bold), TabStop = false, Text = machineId };
                 var btnCopyMachine = new Button { Text = "Copy mã", Left = 266, Top = 41, Width = 84, Height = 26, TabStop = false };
-
                 btnCopyMachine.Click += (s, e) =>
                 {
                     if (!string.IsNullOrEmpty(machineId))
@@ -1927,16 +1839,13 @@ namespace WFAAutoScanData
                         btnCopyMachine.Text = "Đã copy";
                     }
                 };
-
                 var lblPrompt = new Label { Left = 16, Top = 74, Width = 475, Height = 20, Text = "Dán License Key do nhà cung cấp cấp:" };
                 var txtKey = new TextBox { Left = 16, Top = 98, Width = 475, Height = 68, Multiline = true, ScrollBars = ScrollBars.Vertical };
                 var btnOk = new Button { Text = "Kích hoạt", Left = 285, Top = 182, Width = 98, Height = 32, DialogResult = DialogResult.OK };
                 var btnCancel = new Button { Text = "Đóng", Left = 393, Top = 182, Width = 98, Height = 32, DialogResult = DialogResult.Cancel };
-
                 dlg.Controls.AddRange(new Control[] { lblReason, lblMachine, txtMachineId, btnCopyMachine, lblPrompt, txtKey, btnOk, btnCancel });
                 dlg.AcceptButton = btnOk;
                 dlg.CancelButton = btnCancel;
-
                 return dlg.ShowDialog(this) == DialogResult.OK ? txtKey.Text.Trim() : null;
             }
         }
@@ -1947,14 +1856,12 @@ namespace WFAAutoScanData
             {
                 ApplyStartButtonState();
                 Text = "Quét Tem Máy In";
-
                 if (_lblLicenseExpire != null)
                 {
                     int daysLeft = Math.Max(0, (expDate.Date - DateTime.Today).Days);
                     _lblLicenseExpire.Text = $"HSD: {expDate:dd/MM/yyyy} (còn {daysLeft} ngày)";
                     _lblLicenseExpire.ForeColor = daysLeft <= 7 ? Color.DarkOrange : Color.DimGray;
                 }
-
                 if (!_isStarted && !_isStoppedByError)
                 {
                     if (_requireManualStart)
@@ -1976,38 +1883,30 @@ namespace WFAAutoScanData
                         }
                     }
                 }
-
                 return true;
             }
-
             _isStarted = false;
             if (btnStart != null)
             {
                 btnStart.Visible = false;
                 btnStart.Enabled = false;
             }
-
             if (_lblLicenseExpire != null)
             {
                 _lblLicenseExpire.Text = "HSD: Chưa kích hoạt";
                 _lblLicenseExpire.ForeColor = Color.Crimson;
             }
-
             SetRunningStatus($"CHƯA KÍCH HOẠT / HẾT HẠN — {msg}");
-
             if (!promptIfInvalid) return false;
-
             string machineId = AppLicenseManager.GetMachineId();
             while (true)
             {
                 string inputKey = PromptLicenseKey(msg, machineId);
                 if (inputKey == null) return false;
-
                 if (AppLicenseManager.ValidateAndSaveKey(inputKey, out string okMsg))
                 {
                     MessageBox.Show(this, okMsg, "Kích hoạt thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     bool isValid = RefreshLicenseState(promptIfInvalid: false);
-
                     if (isValid && !_requireManualStart && !_isStarted)
                     {
                         if (IsHandleCreated)
@@ -2019,10 +1918,8 @@ namespace WFAAutoScanData
                             StartScanning();
                         }
                     }
-
                     return isValid;
                 }
-
                 MessageBox.Show(this, okMsg, "Key không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
@@ -2044,24 +1941,20 @@ namespace WFAAutoScanData
         {
             AppLicenseManager.IsLicenseValid(out string currentMsg, out _);
             string machineId = AppLicenseManager.GetMachineId();
-
             while (true)
             {
                 string inputKey = PromptLicenseKey($"Gia hạn / Đổi key — {currentMsg}", machineId);
                 if (inputKey == null) return;
-
                 if (AppLicenseManager.ValidateAndSaveKey(inputKey, out string okMsg))
                 {
                     MessageBox.Show(this, okMsg, "Gia hạn thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     RefreshLicenseState(promptIfInvalid: false);
-
                     if (!_requireManualStart && !_isStarted)
                     {
                         StartScanning();
                     }
                     return;
                 }
-
                 MessageBox.Show(this, okMsg, "Key không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
@@ -2087,28 +1980,22 @@ namespace WFAAutoScanData
             string previousPort = GetSelectedComPort();
             string[] ports = SerialPort.GetPortNames();
             Array.Sort(ports);
-
             Dictionary<string, string> friendlyNames = GetComFriendlyNames();
             cboComPort.Items.Clear();
-
             int autoSelectIdx = -1, prevSelectIdx = -1, defaultSelectIdx = -1;
-
             for (int i = 0; i < ports.Length; i++)
             {
                 string port = ports[i];
                 string label = friendlyNames.TryGetValue(port, out string desc) ? $"{port} — {desc}" : port;
                 cboComPort.Items.Add(new ComPortItem { PortName = port, DisplayName = label });
-
                 if (string.Equals(port, previousPort, StringComparison.OrdinalIgnoreCase)) prevSelectIdx = i;
                 if (string.Equals(port, DefaultScannerComPort, StringComparison.OrdinalIgnoreCase)) defaultSelectIdx = i;
-
                 if (autoSelectIdx < 0 && (label.IndexOf("Voyager", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                          label.IndexOf("Honeywell", StringComparison.OrdinalIgnoreCase) >= 0))
                 {
                     autoSelectIdx = i;
                 }
             }
-
             if (cboComPort.Items.Count > 0)
             {
                 cboComPort.SelectedIndex = autoSelectIdx >= 0 ? autoSelectIdx :
@@ -2128,7 +2015,6 @@ namespace WFAAutoScanData
                     {
                         string name = obj["Name"]?.ToString();
                         if (string.IsNullOrWhiteSpace(name)) continue;
-
                         Match m = Regex.Match(name, @"\((COM\d+)\)", RegexOptions.IgnoreCase);
                         if (m.Success) result[m.Groups[1].Value.ToUpperInvariant()] = name;
                     }
@@ -2145,13 +2031,11 @@ namespace WFAAutoScanData
             {
                 if (!string.IsNullOrWhiteSpace(printer)) cmbPrinter.Items.Add(printer);
             }
-
             if (cmbPrinter.Items.Count == 0)
             {
                 _zebraPrinterName = string.Empty;
                 return;
             }
-
             int matchedIndex = -1;
             for (int i = 0; i < cmbPrinter.Items.Count; i++)
             {
@@ -2161,11 +2045,9 @@ namespace WFAAutoScanData
                     break;
                 }
             }
-
             cmbPrinter.SelectedIndex = matchedIndex >= 0
                 ? matchedIndex
                 : Math.Max(0, cmbPrinter.Items.IndexOf(new PrinterSettings().PrinterName));
-
             _zebraPrinterName = cmbPrinter.SelectedItem?.ToString() ?? string.Empty;
         }
 
@@ -2192,7 +2074,6 @@ namespace WFAAutoScanData
             if (IsDisposed || !IsHandleCreated) return;
             if (InvokeRequired) { BeginInvoke(new Action<string>(OnComScannerError), message); return; }
             if (!_isStarted || _isStoppedByError) return;
-
             _timeoutTimer.Stop();
             StopWithError($"LỖI CỔNG COM MÁY QUÉT — {message}");
         }
@@ -2207,15 +2088,12 @@ namespace WFAAutoScanData
         protected override void OnKeyPress(KeyPressEventArgs e)
         {
             base.OnKeyPress(e);
-
             if (txtManualTest != null && txtManualTest.Focused) return;
-
             if (!_isStarted || _isStoppedByError)
             {
                 if (_isStoppedByError) e.Handled = true;
                 return;
             }
-
             if (e.KeyChar == '\r' || e.KeyChar == '\n')
             {
                 e.Handled = true;
@@ -2227,7 +2105,6 @@ namespace WFAAutoScanData
                 }
                 return;
             }
-
             if (!char.IsControl(e.KeyChar))
             {
                 _buffer.Append(e.KeyChar);
@@ -2269,11 +2146,9 @@ namespace WFAAutoScanData
             foreach (Control ctrl in parent.Controls)
             {
                 if (ctrl == lblStatus) continue;
-
                 if (ctrl is Button btn) btn.ForeColor = foreColor;
                 else if (ctrl is Label lbl) lbl.ForeColor = foreColor;
                 else if (panelBack.HasValue && (ctrl is Panel || ctrl is GroupBox)) ctrl.BackColor = panelBack.Value;
-
                 if (ctrl.HasChildren && ctrl != dgvScanned) SetControlsColor(ctrl, foreColor, panelBack);
             }
         }
@@ -2283,10 +2158,8 @@ namespace WFAAutoScanData
             _isAlertBlinking = true;
             _blinkToggle = false;
             _alertBeepCounter = 0;
-
             ApplyAlertFrameColor(alertPhase: true);
             PlayAlertBeepOnce();
-
             _alertBlinkTimer.Stop();
             _alertBlinkTimer.Start();
         }
@@ -2297,11 +2170,9 @@ namespace WFAAutoScanData
             _blinkToggle = false;
             _alertBeepCounter = 0;
             _alertBlinkTimer.Stop();
-
             BackColor = _originalBackColor;
             dgvScanned.BackgroundColor = _originalGridBackColor;
             SetControlsColor(this, Color.Black, _originalBackColor);
-
             if (dgvScanned.Rows.Count > 0)
             {
                 var cell = dgvScanned.Rows[dgvScanned.Rows.Count - 1].DefaultCellStyle;
@@ -2317,10 +2188,8 @@ namespace WFAAutoScanData
                 StopErrorVisualAndSoundAlert();
                 return;
             }
-
             _blinkToggle = !_blinkToggle;
             ApplyAlertFrameColor(_blinkToggle);
-
             if (++_alertBeepCounter % 4 == 0) PlayAlertBeepOnce();
         }
 
@@ -2328,13 +2197,10 @@ namespace WFAAutoScanData
         {
             BackColor = alertPhase ? Color.FromArgb(180, 20, 28) : Color.FromArgb(115, 10, 16);
             dgvScanned.BackgroundColor = alertPhase ? Color.FromArgb(255, 225, 228) : Color.FromArgb(255, 200, 205);
-
             lblStatus.BackColor = alertPhase ? Color.Red : Color.FromArgb(139, 0, 0);
             lblStatus.ForeColor = Color.White;
-
             Color panelRed = alertPhase ? Color.FromArgb(200, 30, 36) : Color.FromArgb(135, 15, 20);
             SetControlsColor(this, Color.White, panelRed);
-
             if (dgvScanned.Rows.Count > 0)
             {
                 var cell = dgvScanned.Rows[dgvScanned.Rows.Count - 1].DefaultCellStyle;
@@ -2359,24 +2225,20 @@ namespace WFAAutoScanData
             _isStoppedByError = true;
             _buffer.Clear();
             _timeoutTimer.Stop();
-
             StartErrorVisualAndSoundAlert();
             btnResume.Enabled = true;
-
             string targetPrinter = _zebraPrinterName;
             if (!HasPhysicalPrinter(targetPrinter))
             {
                 lblStatus.Text = $"{message} | Máy tính không kết nối máy in — đã dừng, xử lý xong bấm 'Tiếp tục'.";
                 return;
             }
-
             lblStatus.Text = $"{message} | Đang tạm dừng Spooler máy in [{targetPrinter}]...";
             Task.Run(() => PrinterSpoolerControl.PausePrinter(targetPrinter))
                 .ContinueWith(t =>
                 {
                     if (IsDisposed || !IsHandleCreated) return;
                     bool paused = !t.IsFaulted && t.Result;
-
                     BeginInvoke((Action)(() =>
                     {
                         if (!_isStoppedByError) return;
@@ -2389,7 +2251,7 @@ namespace WFAAutoScanData
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            _historyFileLock?.Dispose(); // 👉 Giải phóng khóa file
+            _historyFileLock?.Dispose();
             _alertBlinkTimer.Stop();
             _alertBlinkTimer.Dispose();
             _timeoutTimer.Stop();
@@ -2401,46 +2263,32 @@ namespace WFAAutoScanData
         {
         }
 
-        #endregion
         private void btnSaveStartCode_Click(object sender, EventArgs e)
         {
-            
         }
-        /// <summary>
-        /// Hiệu ứng xoay loading trực tiếp trên nút bấm và chạy tác vụ nặng ngầm bằng Task.Run
-        /// </summary>
-        /// <param name="btn">Nút bấm cần tạo hiệu ứng</param>
-        /// <param name="loadingText">Chữ hiển thị kèm (vd: "Đang xuất Excel")</param>
-        /// <param name="action">Tác vụ xuất Excel cần thực thi</param>
+
         private async Task RunWithButtonLoadingAsync(Button btn, string loadingText, Action action)
         {
             if (btn == null) return;
-
-            // 1. Lưu lại trạng thái ban đầu của nút
             string originalText = btn.Text;
             Color originalBackColor = btn.BackColor;
             bool originalEnabled = btn.Enabled;
-
             btn.Enabled = false;
             Cursor = Cursors.WaitCursor;
 
-            // Bộ ký tự xoay tròn animation (Spinner Frames)
             string[] spinnerFrames = new string[] { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" };
             int frame = 0;
-
             using (var timer = new System.Windows.Forms.Timer())
             {
-                timer.Interval = 80; // Nhảy khung hình mỗi 80ms cực kỳ mượt mà
-                timer.Tick += (s, e) =>
+                timer.Interval = 80;
+                timer.Tick += (s, e_args) =>
                 {
                     btn.Text = $"{spinnerFrames[frame]} {loadingText}...";
                     frame = (frame + 1) % spinnerFrames.Length;
                 };
                 timer.Start();
-
                 try
                 {
-                    // 2. Chạy tác vụ ghi file ngầm trên Background Thread (không làm đơ giao diện)
                     await Task.Run(action);
                 }
                 catch (Exception ex)
@@ -2449,7 +2297,6 @@ namespace WFAAutoScanData
                 }
                 finally
                 {
-                    // 3. Dừng timer và phục hồi trạng thái nút ban đầu
                     timer.Stop();
                     btn.Text = originalText;
                     btn.Enabled = originalEnabled;
@@ -2457,6 +2304,6 @@ namespace WFAAutoScanData
                 }
             }
         }
-
     }
 }
+#endregion

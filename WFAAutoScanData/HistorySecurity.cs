@@ -11,9 +11,9 @@ namespace WFAAutoScanData
     public static class HistorySecurity
     {
         // Khóa bí mật nội bộ chỉ có trong mã nguồn (32 bytes cho AES-256 & 16 bytes cho IV)
-        private static readonly byte[] AesKey = Encoding.UTF8.GetBytes("SanFang_AutoScan_QC_Key_2026_32B");
-        private static readonly byte[] AesIV = Encoding.UTF8.GetBytes("SanFang_IV_16B!!");
-        private static readonly byte[] HmacKey = Encoding.UTF8.GetBytes("SanFang_HMAC_Integrity_Secret_2026");
+        private static readonly byte[] AesKey = Encoding.UTF8.GetBytes("SHA256h_AutoScan_QC_Key_2026_32B");
+        private static readonly byte[] AesIV = Encoding.UTF8.GetBytes("SHA256h_IV_16B!!");
+        private static readonly byte[] HmacKey = Encoding.UTF8.GetBytes("SHA256h_HMAC_Integrity_Secret_2026");
 
         /// <summary>
         /// Tạo chữ ký HMAC-SHA256 ngắn gọn (8 ký tự) cho chuỗi dữ liệu
