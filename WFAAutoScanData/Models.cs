@@ -30,6 +30,7 @@ namespace WFAAutoScanData
             public string DateKey { get; set; }    // Ngày định dạng yyyyMMdd (vd: 20261228)
             public string Code { get; set; }       // Chuỗi mã tem
             public string Status { get; set; }     // Trạng thái (ok, no_tem, TraNo_OK...)
+            public string ScanTime { get; set; } // 👉 Lưu mốc giờ quét thực tế dd/MM/yyyy HH:mm:ss
         }
 
         /// <summary>

@@ -2,6 +2,7 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Windows.Forms;
 
 namespace CustomControls.RJControls
@@ -12,7 +13,9 @@ namespace CustomControls.RJControls
         private int borderSize = 0;
         private int borderRadius = 0;
         private Color borderColor = Color.PaleVioletRed;
-        private Color hoverColor = Color.Empty; // Nếu để Empty sẽ tự động làm sáng màu nền hiện tại
+        private Color hoverColor = Color.Empty;
+        private Color disabledBackColor = Color.FromArgb(203, 213, 225); // Xám nhạt hiện đại khi Disabled
+        private Color disabledForeColor = Color.FromArgb(100, 116, 139); // Xám đậm dễ đọc khi Disabled
         private bool isHovered = false;
         private bool isPressed = false;
 
@@ -21,44 +24,42 @@ namespace CustomControls.RJControls
         public int BorderSize
         {
             get { return borderSize; }
-            set
-            {
-                borderSize = value;
-                this.Invalidate();
-            }
+            set { borderSize = value; this.Invalidate(); }
         }
 
         [Category("RJ Code Advance")]
         public int BorderRadius
         {
             get { return borderRadius; }
-            set
-            {
-                borderRadius = value;
-                this.Invalidate();
-            }
+            set { borderRadius = value; this.Invalidate(); }
         }
 
         [Category("RJ Code Advance")]
         public Color BorderColor
         {
             get { return borderColor; }
-            set
-            {
-                borderColor = value;
-                this.Invalidate();
-            }
+            set { borderColor = value; this.Invalidate(); }
         }
 
         [Category("RJ Code Advance")]
         public Color HoverColor
         {
             get { return hoverColor; }
-            set
-            {
-                hoverColor = value;
-                this.Invalidate();
-            }
+            set { hoverColor = value; this.Invalidate(); }
+        }
+
+        [Category("RJ Code Advance")]
+        public Color DisabledBackColor
+        {
+            get { return disabledBackColor; }
+            set { disabledBackColor = value; this.Invalidate(); }
+        }
+
+        [Category("RJ Code Advance")]
+        public Color DisabledForeColor
+        {
+            get { return disabledForeColor; }
+            set { disabledForeColor = value; this.Invalidate(); }
         }
 
         [Category("RJ Code Advance")]
@@ -83,7 +84,7 @@ namespace CustomControls.RJControls
             this.Size = new Size(150, 40);
             this.BackColor = Color.MediumSlateBlue;
             this.ForeColor = Color.White;
-            this.Cursor = Cursors.Hand; // Đổi chuột thành hình bàn tay khi chỉ vào
+            this.Cursor = Cursors.Hand;
             this.Resize += new EventHandler(Button_Resize);
         }
 
@@ -120,6 +121,17 @@ namespace CustomControls.RJControls
             this.Invalidate();
         }
 
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            base.OnEnabledChanged(e);
+            if (!this.Enabled)
+            {
+                isHovered = false;
+                isPressed = false;
+            }
+            this.Invalidate();
+        }
+
         // Methods
         private GraphicsPath GetFigurePath(Rectangle rect, int radius)
         {
@@ -143,33 +155,37 @@ namespace CustomControls.RJControls
             Rectangle rectBorder = Rectangle.Inflate(rectSurface, -borderSize, -borderSize);
             int smoothSize = borderSize > 0 ? borderSize : 2;
 
-            // Tính toán màu nền theo trạng thái: Disabled -> Pressed -> Hover -> Bình thường
+            // 1. Phân biệt rõ màu nền & màu chữ giữa Enabled và Disabled
             Color currentBackColor;
+            Color currentForeColor;
+            Color currentBorderColor;
+
             if (!this.Enabled)
             {
-                currentBackColor = ControlPaint.Light(this.BackColor, 0.35f);
-            }
-            else if (isPressed)
-            {
-                currentBackColor = ControlPaint.Dark(this.BackColor, 0.12f);
-            }
-            else if (isHovered)
-            {
-                currentBackColor = hoverColor != Color.Empty
-                    ? hoverColor
-                    : ControlPaint.Light(this.BackColor, 0.22f); // Tự động sáng lên 22% khi hover
+                currentBackColor = disabledBackColor;
+                currentForeColor = disabledForeColor;
+                currentBorderColor = Color.FromArgb(180, 190, 205);
             }
             else
             {
-                currentBackColor = this.BackColor;
+                currentForeColor = this.ForeColor;
+                currentBorderColor = borderColor;
+
+                if (isPressed)
+                    currentBackColor = ControlPaint.Dark(this.BackColor, 0.12f);
+                else if (isHovered)
+                    currentBackColor = hoverColor != Color.Empty ? hoverColor : ControlPaint.Light(this.BackColor, 0.22f);
+                else
+                    currentBackColor = this.BackColor;
             }
 
-            if (borderRadius > 2) // Rounded button
+            // 2. Vẽ nền và viền
+            if (borderRadius > 2)
             {
                 using (GraphicsPath pathSurface = GetFigurePath(rectSurface, borderRadius))
                 using (GraphicsPath pathBorder = GetFigurePath(rectBorder, Math.Max(1, borderRadius - borderSize)))
                 using (Pen penSurface = new Pen(this.Parent?.BackColor ?? Color.White, smoothSize))
-                using (Pen penBorder = new Pen(borderColor, borderSize))
+                using (Pen penBorder = new Pen(currentBorderColor, borderSize))
                 using (SolidBrush brushSurface = new SolidBrush(currentBackColor))
                 {
                     pevent.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -181,29 +197,24 @@ namespace CustomControls.RJControls
                     if (borderSize >= 1)
                         pevent.Graphics.DrawPath(penBorder, pathBorder);
 
-                    // Vẽ thêm viền sáng mảnh bên trong khi hover để nút nổi bật hẳn lên
                     if (isHovered && this.Enabled && borderSize == 0)
                     {
                         using (Pen penGlow = new Pen(Color.FromArgb(140, Color.White), 2))
-                        {
                             pevent.Graphics.DrawPath(penGlow, pathSurface);
-                        }
                     }
                 }
             }
-            else // Normal button
+            else
             {
                 pevent.Graphics.SmoothingMode = SmoothingMode.None;
                 this.Region = new Region(rectSurface);
 
                 using (SolidBrush brushSurface = new SolidBrush(currentBackColor))
-                {
                     pevent.Graphics.FillRectangle(brushSurface, rectSurface);
-                }
 
                 if (borderSize >= 1)
                 {
-                    using (Pen penBorder = new Pen(borderColor, borderSize))
+                    using (Pen penBorder = new Pen(currentBorderColor, borderSize))
                     {
                         penBorder.Alignment = PenAlignment.Inset;
                         pevent.Graphics.DrawRectangle(penBorder, 0, 0, this.Width - 1, this.Height - 1);
@@ -211,7 +222,6 @@ namespace CustomControls.RJControls
                 }
                 else if (isHovered && this.Enabled)
                 {
-                    // Viền sáng mảnh bên trong khi hover cho nút vuông
                     using (Pen penGlow = new Pen(Color.FromArgb(140, Color.White), 2))
                     {
                         penGlow.Alignment = PenAlignment.Inset;
@@ -219,21 +229,30 @@ namespace CustomControls.RJControls
                     }
                 }
             }
-            // Vẽ Icon căn giữa (hoặc lệch trái nếu có chữ)
+
+            // 3. Vẽ Icon (tự động làm mờ 45% nếu nút bị Disabled)
             if (this.Image != null)
             {
-                int imgX = string.IsNullOrEmpty(this.Text)
-                    ? (this.Width - this.Image.Width) / 2
-                    : 12;
+                int imgX = string.IsNullOrEmpty(this.Text) ? (this.Width - this.Image.Width) / 2 : 12;
                 int imgY = (this.Height - this.Image.Height) / 2;
+                Rectangle imgRect = new Rectangle(imgX, imgY, this.Image.Width, this.Image.Height);
 
-                pevent.Graphics.DrawImage(
-                    this.Image,
-                    new Rectangle(imgX, imgY, this.Image.Width, this.Image.Height)
-                );
+                if (this.Enabled)
+                {
+                    pevent.Graphics.DrawImage(this.Image, imgRect);
+                }
+                else
+                {
+                    using (ImageAttributes attr = new ImageAttributes())
+                    {
+                        ColorMatrix matrix = new ColorMatrix { Matrix33 = 0.45f }; // Độ mờ 45%
+                        attr.SetColorMatrix(matrix);
+                        pevent.Graphics.DrawImage(this.Image, imgRect, 0, 0, this.Image.Width, this.Image.Height, GraphicsUnit.Pixel, attr);
+                    }
+                }
             }
 
-            // Vẽ chữ màu ForeColor (nếu có chữ)
+            // 4. Vẽ chữ (chỉ gọi 1 lần duy nhất)
             if (!string.IsNullOrEmpty(this.Text))
             {
                 TextRenderer.DrawText(
@@ -241,19 +260,10 @@ namespace CustomControls.RJControls
                     this.Text,
                     this.Font,
                     rectSurface,
-                    this.ForeColor,
+                    currentForeColor,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter
                 );
             }
-            // Vẽ chữ màu ForeColor
-            TextRenderer.DrawText(
-                pevent.Graphics,
-                this.Text,
-                this.Font,
-                rectSurface,
-                this.ForeColor,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter
-            );
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -267,7 +277,6 @@ namespace CustomControls.RJControls
         {
             this.Invalidate();
         }
-
         private void Button_Resize(object sender, EventArgs e)
         {
             if (borderRadius > this.Height)

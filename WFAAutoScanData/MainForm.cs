@@ -12,6 +12,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using ClosedXML.Excel;
+//using DocumentFormat.OpenXml.Wordprocessing;
 using WFAAutoScanData.WFAAutoScanData;
 using WFPAutoScanData;
 using AppLicenseManager = WFAAutoScanData.OfflineLicenseManager;
@@ -229,6 +230,9 @@ namespace WFAAutoScanData
 
         private void SetupGridColumns()
         {
+            // 1. Gỡ bỏ DataSource trước khi xóa cột
+            dgvScanned.DataSource = null;
+
             dgvScanned.AutoGenerateColumns = false;
             dgvScanned.Columns.Clear();
             dgvScanned.ColumnHeadersVisible = true;
@@ -252,10 +256,10 @@ namespace WFAAutoScanData
             // 1. Cột STT
             AddCol(nameof(ScannedRow.STT), "STT", 6, 45);
 
-            // 2. 👉 CỘT MÃ ĐƠN NẰM KẾ CỘT STT
+            // 2. Cột Mã đơn
             AddCol(nameof(ScannedRow.MaDon), "Mã đơn", 12, 80);
 
-            // 3. Cột Thời gian (nếu bật)
+            // 3. Cột Thời gian quét & Mã tem
             if (_showScanTimeColumn)
             {
                 AddCol(nameof(ScannedRow.ThoiGian), "Thời gian", 16, 130);
@@ -268,7 +272,15 @@ namespace WFAAutoScanData
 
             // 4. Cột Trạng thái
             AddCol(nameof(ScannedRow.TrangThai), "Trạng thái", 10, 85);
+
+            // 2. 👉 Gán lại DataSource để lưới tự động map thuộc tính ThoiGian lên cột
+            if (_rows != null)
+            {
+                dgvScanned.DataSource = _rows;
+            }
         }
+
+
 
         private void DgvScanned_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
         {
@@ -355,13 +367,16 @@ namespace WFAAutoScanData
             string trimmedCode = code?.Trim() ?? string.Empty;
             DateTime now = DateTime.Now;
 
+            // 👉 ĐỊNH DẠNG THỜI GIAN QUÉT ĐẦY ĐỦ CẢ NGÀY VÀ GIỜ: dd/MM/yyyy HH:mm:ss
+            string scanTime = now.ToString("dd/MM/yyyy HH:mm:ss");
+
             // 2. Kiểm tra tính hợp lệ cấu trúc tem
             if (BarcodeHelper.IsInvalidLabel(trimmedCode))
             {
                 _timeoutTimer.Stop();
                 string displayCode = string.IsNullOrEmpty(trimmedCode) ? "(RỖNG / MỜ)" : trimmedCode;
                 AddRow(now, displayCode, "Tem Mờ / Lỗi");
-                AppendHistoryC(displayCode, "loi_tem", addToTodayGrid: false);
+                AppendHistoryC(displayCode, "loi_tem", scanTime, addToTodayGrid: false);
                 StopWithError($"DỪNG — Tem mờ / sai cấu trúc / mã lỗi: {displayCode}");
                 return;
             }
@@ -374,12 +389,12 @@ namespace WFAAutoScanData
             if (!string.IsNullOrEmpty(codeKey) && _pendingDebts.TryGetValue(codeKey, out ScannedRow debtRow))
             {
                 // A. Sửa trực tiếp trên dòng nợ của DataGridView
-                debtRow.ThoiGian = now.ToString("yyyy-MM-dd HH:mm:ss");
+                debtRow.ThoiGian = scanTime;
                 debtRow.MaDon = codeKey;
                 debtRow.MaTem = trimmedCode;
                 debtRow.TrangThai = "Đã trả nợ";
 
-                // B. Cập nhật đúng con tem nợ này trong danh sách _allHistory
+                // B. Cập nhật con tem nợ này trong danh sách _allHistory
                 var histItem = _allHistory.LastOrDefault(x =>
                     string.Equals(x.DateKey, _currentDayKey, StringComparison.Ordinal) &&
                     string.Equals(BarcodeHelper.ExtractCodeKey(x.Code), codeKey, StringComparison.OrdinalIgnoreCase) &&
@@ -389,6 +404,7 @@ namespace WFAAutoScanData
                 {
                     histItem.Code = trimmedCode;
                     histItem.Status = "TraNo_OK";
+                    histItem.ScanTime = scanTime; // 👉 Cập nhật giờ quét trả nợ thực tế
                 }
 
                 // C. Ghi đè file ổ C để khi mở lại không bị nhân đôi dòng
@@ -436,14 +452,13 @@ namespace WFAAutoScanData
 
                 _timeoutTimer.Stop();
                 AddRow(now, trimmedCode, "Trùng Mã Trước");
-                AppendHistoryC(trimmedCode, "Trùng Mã Trước", addToTodayGrid: false);
+                AppendHistoryC(trimmedCode, "Trùng Mã Trước", scanTime, addToTodayGrid: false);
                 StopWithError($"DỪNG — Trùng mã {codeKey} khác thời gian ({prevRecord.NormTimeKey} vs {normTimeKey})");
                 return;
             }
 
             // 6. KIỂM TRA THỨ TỰ TUẦN TỰ & NỢ TEM
             int distance = BarcodeHelper.GetSequenceDistance(_expectedCode, codeKey);
-
             if (distance < 0)
             {
                 _timeoutTimer.Stop();
@@ -455,7 +470,6 @@ namespace WFAAutoScanData
             if (distance > 0)
             {
                 int newDebtCount = distance;
-
                 if (_pendingDebts.Count + newDebtCount > MaxCurrentDebtCount)
                 {
                     _timeoutTimer.Stop();
@@ -480,7 +494,7 @@ namespace WFAAutoScanData
                     {
                         STT = _stt,
                         MaDon = skipCode,
-                        ThoiGian = now.ToString("yyyy-MM-dd HH:mm:ss"),
+                        ThoiGian = scanTime, // 👉 Lưu ngày giờ quét nợ thực tế
                         MaTem = skipCode,
                         TrangThai = "Nợ tem"
                     };
@@ -488,8 +502,7 @@ namespace WFAAutoScanData
                     _rows.Add(debtRowItem);
                     _pendingDebts[skipCode] = debtRowItem;
                     _dailyDebtCount++;
-
-                    AppendHistoryC(skipCode, "no_tem", addToTodayGrid: false);
+                    AppendHistoryC(skipCode, "no_tem", scanTime, addToTodayGrid: false);
                     skipCode = BarcodeHelper.GetNextSequenceCode(skipCode);
                 }
             }
@@ -500,7 +513,7 @@ namespace WFAAutoScanData
             {
                 STT = _stt,
                 MaDon = codeKey,
-                ThoiGian = now.ToString("yyyy-MM-dd HH:mm:ss"),
+                ThoiGian = scanTime, // 👉 Lưu ngày giờ quét OK thực tế
                 MaTem = trimmedCode,
                 TrangThai = "OK"
             });
@@ -512,9 +525,9 @@ namespace WFAAutoScanData
                 NormTimeKey = normTimeKey,
                 FirstSeenAt = now
             };
-            _duplicateCountByCode[codeKey] = 0;
 
-            AppendHistoryC(trimmedCode, "ok", addToTodayGrid: false);
+            _duplicateCountByCode[codeKey] = 0;
+            AppendHistoryC(trimmedCode, "ok", scanTime, addToTodayGrid: false);
 
             _expectedCode = BarcodeHelper.GetNextSequenceCode(codeKey);
 
@@ -524,6 +537,7 @@ namespace WFAAutoScanData
             SetRunningStatus($"Đã quét #{_stt}: {codeKey} (OK) | Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10 (Tổng nợ ngày: {_dailyDebtCount}/500)");
             ResetTimer();
         }
+
 
         private void StopScanning(string promptMessage = null)
         {
@@ -609,19 +623,18 @@ namespace WFAAutoScanData
             _stt++;
             string maDon = BarcodeHelper.ExtractCodeKey(code);
             if (string.IsNullOrEmpty(maDon)) maDon = code;
-
             _rows.Add(new ScannedRow
             {
                 STT = _stt,
                 MaDon = maDon,
-                ThoiGian = now.ToString("yyyy-MM-dd HH:mm:ss"),
+                ThoiGian = now.ToString("dd/MM/yyyy HH:mm:ss"), // Đồng bộ ngày giờ
                 MaTem = code,
                 TrangThai = status
             });
-
             if (dgvScanned.Rows.Count > 0)
                 dgvScanned.FirstDisplayedScrollingRowIndex = dgvScanned.Rows.Count - 1;
         }
+
 
         private void ClearList()
         {
@@ -667,6 +680,9 @@ namespace WFAAutoScanData
             if (txtManualTest != null) txtManualTest.Focus();
         }
 
+        /// <summary>
+        /// Nạp lịch sử quét từ file history_all.txt ở ổ C lên giao diện
+        /// </summary>
         private void LoadHistoryFromC()
         {
             _allHistory.Clear();
@@ -686,14 +702,23 @@ namespace WFAAutoScanData
                 var parts = line.Split('|');
                 if (parts.Length < 3) continue;
 
-                var item = new HistoryItem { DateKey = parts[0]?.Trim(), Code = parts[1]?.Trim(), Status = parts[2]?.Trim() };
+                // Đọc mốc ngày giờ quét từ cột thứ 4 (nếu có). Dữ liệu cũ chưa có cột 4 thì lấy ngày ở cột 1
+                string scanTime = parts.Length >= 4 && !string.IsNullOrWhiteSpace(parts[3])
+                    ? parts[3].Trim()
+                    : BarcodeHelper.FormatDateKeyForExcel(parts[0]?.Trim());
+
+                var item = new HistoryItem
+                {
+                    DateKey = parts[0]?.Trim(),
+                    Code = parts[1]?.Trim(),
+                    Status = parts[2]?.Trim(),
+                    ScanTime = scanTime
+                };
                 _allHistory.Add(item);
 
-                // CHỈ NẠP DỮ LIỆU ĐỐI CHIẾU TRÙNG CỦA HÔM NAY
                 if (string.Equals(item.DateKey, _currentDayKey, StringComparison.Ordinal))
                 {
                     _stt++;
-
                     string codeKey = BarcodeHelper.ExtractCodeKey(item.Code);
                     if (string.IsNullOrEmpty(codeKey)) codeKey = item.Code;
 
@@ -704,8 +729,9 @@ namespace WFAAutoScanData
 
                     var rowItem = new ScannedRow
                     {
-                        STT = _stt,
+                        STT = _rows.Count + 1,
                         MaDon = codeKey,
+                        ThoiGian = scanTime, // Hiển thị đầy đủ dd/MM/yyyy HH:mm:ss
                         MaTem = item.Code,
                         TrangThai = displayStatus
                     };
@@ -746,7 +772,7 @@ namespace WFAAutoScanData
             }
         }
 
-        private void AppendHistoryC(string code, string status, bool addToTodayGrid)
+        private void AppendHistoryC(string code, string status, string scanTime = null, bool addToTodayGrid = false)
         {
             try
             {
@@ -754,26 +780,46 @@ namespace WFAAutoScanData
                 string dayKey = DateTime.Today.ToString("yyyyMMdd");
                 string safeCode = (code ?? "").Replace("\r", "").Replace("\n", "").Replace("|", "/");
                 string safeStatus = (status ?? "").Replace("\r", "").Replace("\n", "").Replace("|", "/");
-                File.AppendAllText(HistoryAllFileC, $"{dayKey}|{safeCode}|{safeStatus}{Environment.NewLine}", Encoding.UTF8);
-                _allHistory.Add(new HistoryItem { DateKey = dayKey, Code = safeCode, Status = safeStatus });
+
+                // Mốc thời gian quét đầy đủ Ngày + Giờ
+                string timeStr = !string.IsNullOrEmpty(scanTime) ? scanTime : DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss");
+
+                // Ghi 4 cột: Ngày | Mã tem | Trạng thái | Thời gian quét
+                File.AppendAllText(HistoryAllFileC, $"{dayKey}|{safeCode}|{safeStatus}|{timeStr}{Environment.NewLine}", Encoding.UTF8);
+
+                _allHistory.Add(new HistoryItem
+                {
+                    DateKey = dayKey,
+                    Code = safeCode,
+                    Status = safeStatus,
+                    ScanTime = timeStr
+                });
 
                 if (addToTodayGrid && dayKey == _currentDayKey)
                 {
                     _stt++;
                     string maDon = BarcodeHelper.ExtractCodeKey(safeCode);
                     if (string.IsNullOrEmpty(maDon)) maDon = safeCode;
-                    _rows.Add(new ScannedRow { STT = _stt, MaDon = maDon, MaTem = safeCode, TrangThai = safeStatus });
+                    _rows.Add(new ScannedRow
+                    {
+                        STT = _stt,
+                        MaDon = maDon,
+                        ThoiGian = timeStr,
+                        MaTem = safeCode,
+                        TrangThai = safeStatus
+                    });
                 }
             }
             catch { }
         }
+
 
         private void SaveAllHistoryToDisk()
         {
             try
             {
                 Directory.CreateDirectory(HistoryFolderC);
-                var lines = _allHistory.Select(x => $"{x.DateKey}|{x.Code}|{x.Status}");
+                var lines = _allHistory.Select(x => $"{x.DateKey}|{x.Code}|{x.Status}|{x.ScanTime ?? string.Empty}");
                 File.WriteAllLines(HistoryAllFileC, lines, Encoding.UTF8);
             }
             catch { }
@@ -786,13 +832,17 @@ namespace WFAAutoScanData
         /// <summary>
         /// Xuất danh sách các tem hiện đang nợ ra Excel kèm theo Ngày/Giờ phát hiện quét thiếu
         /// </summary>
+        /// <summary>
+        /// DẠNG 1: Nút dưới chân Form (btnExportDebt) — Xuất nhanh danh sách tem nợ của ca/ngày HÔM NAY
+        /// </summary>
         private async void ExportPendingDebtExcel()
         {
-            if (!ConfirmActionPassword("Xuất Excel"))
+            if (!ConfirmActionPassword("Xuất tem nợ hôm nay"))
             {
-                txtManualTest.Focus();
+                txtManualTest?.Focus();
                 return;
             }
+
             if (_pendingDebts.Count == 0)
             {
                 MessageBox.Show(this, "Hôm nay không có tem nào đang nợ!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -813,7 +863,7 @@ namespace WFAAutoScanData
                 }
 
                 string savePath = sfd.FileName;
-                // Chụp lại danh sách dữ liệu hiện tại
+                // Chụp lại danh sách dữ liệu hiện tại (Snapshot)
                 var debtList = _pendingDebts.ToList();
 
                 // 👉 KÍCH HOẠT XOAY LOADING TRÊN NÚT BẤM
@@ -829,9 +879,12 @@ namespace WFAAutoScanData
 
                         var header = ws.Range(1, 1, 1, 4);
                         header.Style.Font.Bold = true;
+                        header.Style.Font.FontName = "Segoe UI";
+                        header.Style.Font.FontSize = 11;
                         header.Style.Fill.BackgroundColor = XLColor.FromHtml("#C0392B");
                         header.Style.Font.FontColor = XLColor.White;
                         header.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                        header.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
                         ws.Row(1).Height = 24;
 
                         int r = 2;
@@ -840,8 +893,12 @@ namespace WFAAutoScanData
                         {
                             ws.Cell(r, 1).Value = stt++;
                             ws.Cell(r, 2).Value = kvp.Key;
-                            ws.Cell(r, 3).Value = kvp.Value.ThoiGian;
+                            // 👉 Hiển thị đầy đủ Ngày + Giờ phát sinh nợ
+                            ws.Cell(r, 3).Value = !string.IsNullOrWhiteSpace(kvp.Value.ThoiGian)
+                                ? kvp.Value.ThoiGian
+                                : DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss");
                             ws.Cell(r, 4).Value = "Đang nợ";
+
                             ws.Cell(r, 4).Style.Font.Bold = true;
                             ws.Cell(r, 4).Style.Font.FontColor = XLColor.FromHtml("#C0392B");
 
@@ -857,7 +914,24 @@ namespace WFAAutoScanData
                             r++;
                         }
 
+                        int lastRow = Math.Max(1, r - 1);
+                        var table = ws.Range(1, 1, lastRow, 4);
+                        table.Style.Font.FontName = "Segoe UI";
+                        table.Style.Font.FontSize = 10;
+                        table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+
+                        table.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                        table.Style.Border.OutsideBorderColor = XLColor.FromHtml("#BFBFBF");
+                        table.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+                        table.Style.Border.InsideBorderColor = XLColor.FromHtml("#D9D9D9");
+
+                        ws.SheetView.FreezeRows(1);
+                        ws.Range(1, 1, lastRow, 4).SetAutoFilter();
+
                         ws.Columns(1, 4).AdjustToContents();
+                        foreach (var col in ws.Columns(1, 4))
+                            col.Width += 4;
+
                         wb.SaveAs(savePath);
                     }
                 });
@@ -872,11 +946,6 @@ namespace WFAAutoScanData
         /// </summary>
         private async void ExportDebtByDateRangeExcel()
         {
-            if (!ConfirmActionPassword("Xuất Excel"))
-            {
-                txtManualTest.Focus();
-                return;
-            }
             DateTime fromDate = dtpFromDate != null ? dtpFromDate.Value.Date : DateTime.Today;
             DateTime toDate = dtpToDate != null ? dtpToDate.Value.Date : DateTime.Today;
             DateTime today = DateTime.Today;
@@ -887,6 +956,7 @@ namespace WFAAutoScanData
                 dtpToDate?.Focus();
                 return;
             }
+
             if (fromDate > toDate)
             {
                 MessageBox.Show(this, "Ngày bắt đầu không được lớn hơn ngày kết thúc.", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -899,6 +969,13 @@ namespace WFAAutoScanData
             string fromDisplay = fromDate.ToString("dd/MM/yyyy");
             string toDisplay = toDate.ToString("dd/MM/yyyy");
 
+            if (!ConfirmActionPassword($"Xuất tem nợ từ {fromDisplay} đến {toDisplay}"))
+            {
+                txtManualTest?.Focus();
+                return;
+            }
+
+            // Lọc các dòng nợ chưa trả (no_tem) trong khoảng ngày
             var filteredDebts = (_allHistory ?? new List<HistoryItem>())
                 .Where(x =>
                 {
@@ -938,26 +1015,37 @@ namespace WFAAutoScanData
                     using (var wb = new XLWorkbook())
                     {
                         var ws = wb.Worksheets.Add("TemDangNo");
+
+                        // Chuẩn hóa đúng 4 cột đồng nhất: STT | Mã tem nợ | Thời gian quét thiếu | Trạng thái
                         ws.Cell(1, 1).Value = "STT";
-                        ws.Cell(1, 2).Value = "Ngày quét thiếu";
-                        ws.Cell(1, 3).Value = "Mã tem nợ";
+                        ws.Cell(1, 2).Value = "Mã tem nợ";
+                        ws.Cell(1, 3).Value = "Thời gian quét thiếu";
                         ws.Cell(1, 4).Value = "Trạng thái";
 
                         var header = ws.Range(1, 1, 1, 4);
                         header.Style.Font.Bold = true;
+                        header.Style.Font.FontName = "Segoe UI";
+                        header.Style.Font.FontSize = 11;
                         header.Style.Fill.BackgroundColor = XLColor.FromHtml("#C0392B");
                         header.Style.Font.FontColor = XLColor.White;
                         header.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                        header.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
                         ws.Row(1).Height = 24;
 
                         int r = 2;
                         int stt = 1;
                         foreach (var item in filteredDebts)
                         {
+                            // Ưu tiên mốc ScanTime đầy đủ (dd/MM/yyyy HH:mm:ss)
+                            string scanTime = !string.IsNullOrWhiteSpace(item.ScanTime)
+                                ? item.ScanTime
+                                : BarcodeHelper.FormatDateKeyForExcel(item.DateKey);
+
                             ws.Cell(r, 1).Value = stt++;
-                            ws.Cell(r, 2).Value = BarcodeHelper.FormatDateKeyForExcel(item.DateKey);
-                            ws.Cell(r, 3).Value = item.Code;
+                            ws.Cell(r, 2).Value = item.Code;
+                            ws.Cell(r, 3).Value = scanTime;
                             ws.Cell(r, 4).Value = "Đang nợ";
+
                             ws.Cell(r, 4).Style.Font.Bold = true;
                             ws.Cell(r, 4).Style.Font.FontColor = XLColor.FromHtml("#C0392B");
 
@@ -973,7 +1061,24 @@ namespace WFAAutoScanData
                             r++;
                         }
 
+                        int lastRow = Math.Max(1, r - 1);
+                        var table = ws.Range(1, 1, lastRow, 4);
+                        table.Style.Font.FontName = "Segoe UI";
+                        table.Style.Font.FontSize = 10;
+                        table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+
+                        table.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                        table.Style.Border.OutsideBorderColor = XLColor.FromHtml("#BFBFBF");
+                        table.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+                        table.Style.Border.InsideBorderColor = XLColor.FromHtml("#D9D9D9");
+
+                        ws.SheetView.FreezeRows(1);
+                        ws.Range(1, 1, lastRow, 4).SetAutoFilter();
+
                         ws.Columns(1, 4).AdjustToContents();
+                        foreach (var col in ws.Columns(1, 4))
+                            col.Width += 4;
+
                         wb.SaveAs(savePath);
                     }
                 });
@@ -982,7 +1087,6 @@ namespace WFAAutoScanData
                 txtManualTest?.Focus();
             }
         }
-
         private async void ExportExcel()
         {
             if (!ConfirmActionPassword("Xuất Excel"))
@@ -1021,7 +1125,6 @@ namespace WFAAutoScanData
                 }
 
                 string savePath = sfd.FileName;
-                bool showTime = _showScanTimeColumn;
 
                 // Chụp lại bản sao dữ liệu (Snapshot) để an toàn đa luồng khi ghi file
                 var rowsSnapshot = useRowsFallback ? _rows.ToList() : null;
@@ -1034,18 +1137,15 @@ namespace WFAAutoScanData
                     {
                         var ws = wb.Worksheets.Add("DanhSachMa");
 
-                        var headers = new List<string> { "Ngày", "STT", "Mã đơn" };
-                        if (showTime) headers.Add("Thời gian");
-                        headers.Add("Mã tem");
-                        headers.Add("Trạng thái");
+                        // Gom gọn chuẩn 5 cột: Thời gian quét (gồm Ngày + Giờ) | STT | Mã đơn | Mã tem | Trạng thái
+                        var headers = new List<string> { "Thời gian quét", "STT", "Mã đơn", "Mã tem", "Trạng thái" };
 
                         int lastCol = headers.Count;
-                        int colNgay = 1;
+                        int colThoiGian = 1;
                         int colStt = 2;
                         int colMaDon = 3;
-                        int colTime = showTime ? 4 : -1;
-                        int colMaTem = showTime ? 5 : 4;
-                        int colTrangThai = lastCol;
+                        int colMaTem = 4;
+                        int colTrangThai = 5;
 
                         for (int i = 0; i < headers.Count; i++)
                             ws.Cell(1, i + 1).Value = headers[i];
@@ -1070,7 +1170,7 @@ namespace WFAAutoScanData
                             string code;
                             string maDon;
                             string status;
-                            string timeText = string.Empty;
+                            string scanTime = string.Empty;
                             int sttValue = i + 1;
 
                             if (useRowsFallback)
@@ -1078,7 +1178,8 @@ namespace WFAAutoScanData
                                 var row = rowsSnapshot[i];
                                 sttValue = row.STT > 0 ? row.STT : i + 1;
                                 maDon = row.MaDon;
-                                timeText = showTime ? (row.ThoiGian ?? string.Empty) : string.Empty;
+                                // Lấy trực tiếp mốc thời gian Ngày + Giờ quét thực tế
+                                scanTime = !string.IsNullOrWhiteSpace(row.ThoiGian) ? row.ThoiGian : todayDisplay;
                                 code = row.MaTem;
                                 status = row.TrangThai;
                             }
@@ -1090,16 +1191,20 @@ namespace WFAAutoScanData
                                 code = item.Code;
                                 status = item.Status;
 
+                                // Lấy mốc ScanTime thực tế (dd/MM/yyyy HH:mm:ss)
+                                scanTime = !string.IsNullOrWhiteSpace(item.ScanTime)
+                                    ? item.ScanTime
+                                    : todayDisplay;
+
                                 if (string.Equals(status, "no_tem", StringComparison.OrdinalIgnoreCase)) status = "Nợ tem";
                                 else if (string.Equals(status, "TraNo_OK", StringComparison.OrdinalIgnoreCase)) status = "Đã trả nợ";
                                 else if (string.Equals(status, "ok", StringComparison.OrdinalIgnoreCase)) status = "OK";
                             }
 
-                            ws.Cell(r, colNgay).Value = todayDisplay;
+                            // 👉 GHI ĐẦY ĐỦ CẢ NGÀY VÀ GIỜ (dd/MM/yyyy HH:mm:ss) VÀO CỘT 1
+                            ws.Cell(r, colThoiGian).Value = scanTime;
                             ws.Cell(r, colStt).Value = sttValue;
                             ws.Cell(r, colMaDon).Value = maDon;
-                            if (showTime && colTime > 0)
-                                ws.Cell(r, colTime).Value = timeText;
                             ws.Cell(r, colMaTem).Value = code;
                             ws.Cell(r, colTrangThai).Value = status;
                             ws.Row(r).Height = 20;
@@ -1115,11 +1220,9 @@ namespace WFAAutoScanData
                             statusCell.Style.Font.FontColor = XLColor.FromHtml(isOk ? "#1E7E34" : "#C0392B");
                         }
 
-                        ws.Range(2, colNgay, lastRow, colNgay).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                        ws.Range(2, colThoiGian, lastRow, colThoiGian).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
                         ws.Range(2, colStt, lastRow, colStt).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
                         ws.Range(2, colMaDon, lastRow, colMaDon).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                        if (showTime && colTime > 0)
-                            ws.Range(2, colTime, lastRow, colTime).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
                         ws.Range(2, colMaTem, lastRow, colMaTem).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
                         ws.Range(2, colTrangThai, lastRow, colTrangThai).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
@@ -1149,15 +1252,8 @@ namespace WFAAutoScanData
                 txtManualTest.Focus();
             }
         }
-
-
         private async void ExportAllHistoryExcel()
         {
-            if (!ConfirmActionPassword("Xuất Excel lịch sử"))
-            {
-                txtManualTest.Focus();
-                return;
-            }
             DateTime fromDate = dtpFromDate != null ? dtpFromDate.Value.Date : DateTime.Today;
             DateTime toDate = dtpToDate != null ? dtpToDate.Value.Date : DateTime.Today;
             DateTime today = DateTime.Today;
@@ -1181,12 +1277,14 @@ namespace WFAAutoScanData
             string fromDisplay = fromDate.ToString("dd/MM/yyyy");
             string toDisplay = toDate.ToString("dd/MM/yyyy");
 
+            // 1. Xác nhận mật khẩu quản trị (chỉ hỏi 1 lần)
             if (!ConfirmActionPassword($"Xuất lịch sử từ {fromDisplay} đến {toDisplay}"))
             {
                 txtManualTest?.Focus();
                 return;
             }
 
+            // 2. Lọc dữ liệu theo khoảng ngày đã chọn
             var filteredHistory = (_allHistory ?? new List<HistoryItem>())
                 .Where(x =>
                 {
@@ -1224,7 +1322,9 @@ namespace WFAAutoScanData
                     using (var wb = new XLWorkbook())
                     {
                         var ws = wb.Worksheets.Add("History");
-                        ws.Cell(1, 1).Value = "Ngày";
+
+                        // Tiêu đề cột 1 đổi thành "Thời gian quét" (chứa cả Ngày + Giờ)
+                        ws.Cell(1, 1).Value = "Thời gian quét";
                         ws.Cell(1, 2).Value = "Mã đơn";
                         ws.Cell(1, 3).Value = "Mã tem";
                         ws.Cell(1, 4).Value = "Trạng thái";
@@ -1250,7 +1350,12 @@ namespace WFAAutoScanData
                             else if (string.Equals(statusText, "TraNo_OK", StringComparison.OrdinalIgnoreCase)) statusText = "Đã trả nợ";
                             else if (string.Equals(statusText, "ok", StringComparison.OrdinalIgnoreCase)) statusText = "OK";
 
-                            ws.Cell(rowIdx, 1).Value = BarcodeHelper.FormatDateKeyForExcel(item.DateKey);
+                            // 👉 ƯU TIÊN LẤY MỐC GIỜ QUÉT THỰC TẾ (dd/MM/yyyy HH:mm:ss), NẾU DỮ LIỆU CŨ THÌ LẤY NGÀY
+                            string scanTime = !string.IsNullOrWhiteSpace(item.ScanTime)
+                                ? item.ScanTime
+                                : BarcodeHelper.FormatDateKeyForExcel(item.DateKey);
+
+                            ws.Cell(rowIdx, 1).Value = scanTime;
                             ws.Cell(rowIdx, 2).Value = maDon;
                             ws.Cell(rowIdx, 3).Value = item.Code;
                             ws.Cell(rowIdx, 4).Value = statusText;
@@ -1277,6 +1382,7 @@ namespace WFAAutoScanData
                         table.Style.Font.FontSize = 10;
                         table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
 
+                        // Căn giữa thời gian, mã đơn, trạng thái; căn trái mã tem dài
                         ws.Range(2, 1, lastRow, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
                         ws.Range(2, 2, lastRow, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
                         ws.Range(2, 3, lastRow, 3).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
@@ -1290,6 +1396,7 @@ namespace WFAAutoScanData
                         ws.SheetView.FreezeRows(1);
                         ws.Range(1, 1, lastRow, 4).SetAutoFilter();
 
+                        // Tự động căn chỉnh bề rộng cột vừa vặn dữ liệu Ngày + Giờ
                         ws.Columns(1, 4).AdjustToContents();
                         foreach (var col in ws.Columns(1, 4))
                             col.Width += 4;
@@ -1302,7 +1409,6 @@ namespace WFAAutoScanData
                 txtManualTest?.Focus();
             }
         }
-
 
         #endregion
 
