@@ -22,7 +22,15 @@ namespace WFAAutoScanData
     public partial class MainForm : Form
     {
         #region 1. Khai Báo Biến & Cấu Hình
-
+        // 👉 CÁC BIẾN PHỤC VỤ BẢO VỆ DỮ LIỆU 3 LỚP
+        private FileStream _historyFileLock;
+        private static readonly string HiddenBackupFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "WFAAutoScanData");
+        private static readonly string HiddenBackupFile = Path.Combine(HiddenBackupFolder, "history_backup.bak");
+        // Đặt thêm đối tượng khóa luồng ghi tại vùng khai báo biến
+        private static readonly object _fileWriteLock = new object();
+        /// <summary>
+        /// ////////////////////////
+        /// </summary>
         private bool _requireManualStart = false;
         private bool _autoStarted = false;
         private bool _isStarted = false;
@@ -131,7 +139,10 @@ namespace WFAAutoScanData
             InitDelayVisibilityOption();
             InitDelaySecondsOption();
             InitStartCodeOption();
-
+            // Đặt trước dòng LoadHistoryFromC(); Bảo vệ file history 3 lớp
+            EnsureHistoryIntegrity();
+            LockHistoryFileFromDeletion();
+            //
             LoadHistoryFromC();
 
             RefreshLicenseState(promptIfInvalid: true);
@@ -683,6 +694,9 @@ namespace WFAAutoScanData
         /// <summary>
         /// Nạp lịch sử quét từ file history_all.txt ở ổ C lên giao diện
         /// </summary>
+        /// <summary>
+        /// Nạp lịch sử quét từ file history_all.txt ở ổ C lên giao diện (Xử lý an toàn tránh IOException tranh chấp)
+        /// </summary>
         private void LoadHistoryFromC()
         {
             _allHistory.Clear();
@@ -694,26 +708,83 @@ namespace WFAAutoScanData
             _stt = 0;
             _currentDayKey = DateTime.Today.ToString("yyyyMMdd");
 
-            if (!File.Exists(HistoryAllFileC)) return;
+            // 👉 1. TẠM THỜI GIẢI PHÓNG KHÓA để chương trình có thể đọc nội dung file mà không bị báo lỗi tranh chấp (IOException)
+            _historyFileLock?.Dispose();
+            _historyFileLock = null;
 
-            foreach (string line in File.ReadLines(HistoryAllFileC, Encoding.UTF8))
+            if (!File.Exists(HistoryAllFileC))
             {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                var parts = line.Split('|');
-                if (parts.Length < 3) continue;
+                // Nếu chưa có file thì khóa lại rồi thoát
+                LockHistoryFileFromDeletion();
+                return;
+            }
 
-                // Đọc mốc ngày giờ quét từ cột thứ 4 (nếu có). Dữ liệu cũ chưa có cột 4 thì lấy ngày ở cột 1
-                string scanTime = parts.Length >= 4 && !string.IsNullOrWhiteSpace(parts[3])
-                    ? parts[3].Trim()
-                    : BarcodeHelper.FormatDateKeyForExcel(parts[0]?.Trim());
+            bool hasTamperedData = false;
+            var validItems = new List<HistoryItem>();
 
-                var item = new HistoryItem
+            try
+            {
+                // Tiến hành đọc các dòng tệp sau khi đã mở khóa an toàn
+                foreach (string rawLine in File.ReadLines(HistoryAllFileC, Encoding.UTF8))
                 {
-                    DateKey = parts[0]?.Trim(),
-                    Code = parts[1]?.Trim(),
-                    Status = parts[2]?.Trim(),
-                    ScanTime = scanTime
-                };
+                    if (string.IsNullOrWhiteSpace(rawLine)) continue;
+
+                    // Giải mã AES-256
+                    string decrypted = HistorySecurity.DecryptLine(rawLine);
+                    if (decrypted == null)
+                    {
+                        hasTamperedData = true; // Dòng này bị lỗi cấu trúc mã hóa do người dùng phá hoại
+                        continue;
+                    }
+
+                    var parts = decrypted.Split('|');
+                    if (parts.Length < 3) continue;
+
+                    string dateKey = parts[0]?.Trim();
+                    string code = parts[1]?.Trim();
+                    string status = parts[2]?.Trim();
+                    string scanTime = parts.Length >= 4 ? parts[3]?.Trim() : BarcodeHelper.FormatDateKeyForExcel(dateKey);
+
+                    // Kiểm thử chữ ký HMAC-SHA256
+                    if (parts.Length >= 5)
+                    {
+                        string rawContent = $"{dateKey}|{code}|{status}|{(parts.Length >= 4 ? parts[3]?.Trim() : string.Empty)}";
+                        string sign = parts[4]?.Trim();
+
+                        if (!HistorySecurity.Verify(rawContent, sign))
+                        {
+                            hasTamperedData = true; // Phát hiện chữ ký không khớp (bị sửa nội dung)
+                            continue;
+                        }
+                    }
+
+                    validItems.Add(new HistoryItem
+                    {
+                        DateKey = dateKey,
+                        Code = code,
+                        Status = status,
+                        ScanTime = scanTime
+                    });
+                }
+            }
+            catch
+            {
+                // Tránh đổ vỡ ứng dụng nếu file bị hỏng vật lý đột ngột
+            }
+
+            // 👉 2. LẬP TỨC KHÓA LẠI ĐỘC QUYỀN sau khi đã đọc xong để tiếp tục bảo vệ tệp trước bên ngoài
+            LockHistoryFileFromDeletion();
+
+            // Nếu phát hiện có dòng dữ liệu bị chỉnh sửa phá hoại, tự động khôi phục từ bản sao backup ngầm sạch
+            if (hasTamperedData && File.Exists(HiddenBackupFile))
+            {
+                EnsureHistoryIntegrity(forceRestoreFromBackup: true);
+                return; // Đọc lại dữ liệu sạch sau khi khôi phục
+            }
+
+            // Đổ dữ liệu hợp lệ lên bảng lưới Grid
+            foreach (var item in validItems)
+            {
                 _allHistory.Add(item);
 
                 if (string.Equals(item.DateKey, _currentDayKey, StringComparison.Ordinal))
@@ -731,7 +802,7 @@ namespace WFAAutoScanData
                     {
                         STT = _rows.Count + 1,
                         MaDon = codeKey,
-                        ThoiGian = scanTime, // Hiển thị đầy đủ dd/MM/yyyy HH:mm:ss
+                        ThoiGian = item.ScanTime,
                         MaTem = item.Code,
                         TrangThai = displayStatus
                     };
@@ -771,21 +842,46 @@ namespace WFAAutoScanData
                 }
             }
         }
-
         private void AppendHistoryC(string code, string status, string scanTime = null, bool addToTodayGrid = false)
         {
             try
             {
                 Directory.CreateDirectory(HistoryFolderC);
+                Directory.CreateDirectory(HiddenBackupFolder);
+
                 string dayKey = DateTime.Today.ToString("yyyyMMdd");
                 string safeCode = (code ?? "").Replace("\r", "").Replace("\n", "").Replace("|", "/");
                 string safeStatus = (status ?? "").Replace("\r", "").Replace("\n", "").Replace("|", "/");
-
-                // Mốc thời gian quét đầy đủ Ngày + Giờ
                 string timeStr = !string.IsNullOrEmpty(scanTime) ? scanTime : DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss");
 
-                // Ghi 4 cột: Ngày | Mã tem | Trạng thái | Thời gian quét
-                File.AppendAllText(HistoryAllFileC, $"{dayKey}|{safeCode}|{safeStatus}|{timeStr}{Environment.NewLine}", Encoding.UTF8);
+                // 1. Dữ liệu gốc
+                string rawData = $"{dayKey}|{safeCode}|{safeStatus}|{timeStr}";
+
+                // 2. Kèm chữ ký HMAC-SHA256 (CÁCH 2)
+                string sign = HistorySecurity.Sign(rawData);
+                string lineWithSign = $"{rawData}|{sign}";
+
+                // 3. Mã hóa AES-256 toàn bộ dòng (CÁCH 3)
+                string encryptedLine = HistorySecurity.EncryptLine(lineWithSign) + Environment.NewLine;
+
+                lock (_fileWriteLock)
+                {
+                    // Ghi vào file chính qua luồng bảo vệ độc quyền (CÁCH 1)
+                    if (_historyFileLock != null && _historyFileLock.CanWrite)
+                    {
+                        byte[] bytes = Encoding.UTF8.GetBytes(encryptedLine);
+                        _historyFileLock.Seek(0, SeekOrigin.End);
+                        _historyFileLock.Write(bytes, 0, bytes.Length);
+                        _historyFileLock.Flush();
+                    }
+                    else
+                    {
+                        File.AppendAllText(HistoryAllFileC, encryptedLine, Encoding.UTF8);
+                    }
+
+                    // Ghi đồng bộ sang bản sao bóng ngầm ở ProgramData
+                    try { File.AppendAllText(HiddenBackupFile, encryptedLine, Encoding.UTF8); } catch { }
+                }
 
                 _allHistory.Add(new HistoryItem
                 {
@@ -809,18 +905,55 @@ namespace WFAAutoScanData
                         TrangThai = safeStatus
                     });
                 }
+
+                ProtectHistoryAttributes();
             }
             catch { }
         }
-
 
         private void SaveAllHistoryToDisk()
         {
             try
             {
                 Directory.CreateDirectory(HistoryFolderC);
-                var lines = _allHistory.Select(x => $"{x.DateKey}|{x.Code}|{x.Status}|{x.ScanTime ?? string.Empty}");
-                File.WriteAllLines(HistoryAllFileC, lines, Encoding.UTF8);
+                Directory.CreateDirectory(HiddenBackupFolder);
+
+                // Chuyển toàn bộ danh sách thành các dòng có chữ ký HMAC và mã hóa AES
+                var encryptedLines = _allHistory.Select(x =>
+                {
+                    string raw = $"{x.DateKey}|{x.Code}|{x.Status}|{x.ScanTime ?? string.Empty}";
+                    string sign = HistorySecurity.Sign(raw);
+                    return HistorySecurity.EncryptLine($"{raw}|{sign}");
+                }).ToList();
+
+                lock (_fileWriteLock)
+                {
+                    // Tạm gỡ thuộc tính ReadOnly/Hidden nếu cần
+                    if (File.Exists(HistoryAllFileC)) File.SetAttributes(HistoryAllFileC, FileAttributes.Normal);
+                    if (File.Exists(HiddenBackupFile)) File.SetAttributes(HiddenBackupFile, FileAttributes.Normal);
+
+                    // Ghi đè vào file chính qua Stream đang khóa
+                    if (_historyFileLock != null && _historyFileLock.CanWrite)
+                    {
+                        _historyFileLock.SetLength(0);
+                        _historyFileLock.Seek(0, SeekOrigin.Begin);
+                        using (var writer = new StreamWriter(_historyFileLock, Encoding.UTF8, 1024, leaveOpen: true))
+                        {
+                            foreach (var line in encryptedLines)
+                                writer.WriteLine(line);
+                        }
+                        _historyFileLock.Flush();
+                    }
+                    else
+                    {
+                        File.WriteAllLines(HistoryAllFileC, encryptedLines, Encoding.UTF8);
+                    }
+
+                    // Ghi đè sang bản sao dự phòng
+                    try { File.WriteAllLines(HiddenBackupFile, encryptedLines, Encoding.UTF8); } catch { }
+                }
+
+                ProtectHistoryAttributes();
             }
             catch { }
         }
@@ -1408,6 +1541,113 @@ namespace WFAAutoScanData
                 MessageBox.Show(this, $"Xuất Excel thành công!\nKhoảng: {fromDisplay} - {toDisplay}\nTổng cộng: {filteredHistory.Count} dòng.", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 txtManualTest?.Focus();
             }
+        }
+
+        #endregion
+
+        #region Cụm Bảo Vệ File Lịch Sử 3 Lớp
+        /// <summary>
+        /// LỚP 3: Kiểm tra tính toàn vẹn và tự động khôi phục từ bản sao ngầm nếu file ổ C bị xóa
+        /// </summary>
+        private void EnsureHistoryIntegrity(bool forceRestoreFromBackup = false)
+        {
+            try
+            {
+                Directory.CreateDirectory(HistoryFolderC);
+                Directory.CreateDirectory(HiddenBackupFolder);
+
+                // 👉 BƯỚC QUAN TRỌNG: Tạm thời gỡ bỏ thuộc tính Ẩn/Hệ thống của cả 2 file về Normal
+                // giúp ứng dụng có toàn quyền đọc/ghi/copy mà không bị Windows chặn quyền (UnauthorizedAccessException)
+                if (File.Exists(HistoryAllFileC))
+                    File.SetAttributes(HistoryAllFileC, FileAttributes.Normal);
+                if (File.Exists(HiddenBackupFile))
+                    File.SetAttributes(HiddenBackupFile, FileAttributes.Normal);
+
+                bool mainExists = File.Exists(HistoryAllFileC) && new FileInfo(HistoryAllFileC).Length > 0;
+                bool backupExists = File.Exists(HiddenBackupFile) && new FileInfo(HiddenBackupFile).Length > 0;
+
+                // Nếu cưỡng bức khôi phục (Phát hiện can thiệp sửa tệp)
+                if (forceRestoreFromBackup && backupExists)
+                {
+                    _historyFileLock?.Dispose();
+                    _historyFileLock = null;
+
+                    File.Copy(HiddenBackupFile, HistoryAllFileC, true);
+
+                    LockHistoryFileFromDeletion();
+                    LoadHistoryFromC();
+                    return;
+                }
+
+                // Nếu file chính ở ổ C bị xóa nhưng file backup ngầm vẫn còn -> Khôi phục lại ngay lập tức
+                if (!mainExists && backupExists)
+                {
+                    File.Copy(HiddenBackupFile, HistoryAllFileC, true);
+                }
+                // Nếu file chính còn nguyên nhưng backup trống -> Đồng bộ ngược lại sang backup
+                else if (mainExists && !backupExists)
+                {
+                    File.Copy(HistoryAllFileC, HiddenBackupFile, true);
+                }
+
+                // 👉 Sau khi đã xử lý copy/phục hồi xong, khóa ẩn tệp hệ thống lại để bảo vệ
+                ProtectHistoryAttributes();
+            }
+            catch { }
+        }
+
+
+        /// <summary>
+        /// Lớp 1: Khóa file độc quyền chống Sửa và chống Xóa khi app đang chạy
+        /// (FileShare.Read: Cho phép đọc nhưng CẤM TUYỆT ĐỐI ghi đè từ bên ngoài)
+        /// </summary>
+        private void LockHistoryFileFromDeletion()
+        {
+            try
+            {
+                if (!File.Exists(HistoryAllFileC))
+                {
+                    File.WriteAllText(HistoryAllFileC, "", Encoding.UTF8);
+                }
+
+                _historyFileLock?.Dispose();
+
+                // Mở file và giữ luồng độc quyền ghi
+                _historyFileLock = new FileStream(
+                    HistoryAllFileC,
+                    FileMode.OpenOrCreate,
+                    FileAccess.ReadWrite,
+                    FileShare.Read // 👉 Bên ngoài mở Notepad xem được nhưng CẤM LƯU / CẤM SỬA
+                );
+            }
+            catch { }
+        }
+
+
+        /// <summary>
+        /// LỚP 2: Đặt thuộc tính Ẩn + Tệp hệ thống (Hidden + System)
+        /// </summary>
+        private void ProtectHistoryAttributes()
+        {
+            try
+            {
+                if (File.Exists(HistoryAllFileC))
+                {
+                    File.SetAttributes(HistoryAllFileC, FileAttributes.Hidden | FileAttributes.System);
+                }
+                if (Directory.Exists(HistoryFolderC))
+                {
+                    var dir = new DirectoryInfo(HistoryFolderC);
+                    dir.Attributes |= FileAttributes.Hidden | FileAttributes.System;
+                }
+
+                // Ẩn luôn file backup trong ProgramData
+                if (File.Exists(HiddenBackupFile))
+                {
+                    File.SetAttributes(HiddenBackupFile, FileAttributes.Hidden | FileAttributes.System);
+                }
+            }
+            catch { }
         }
 
         #endregion
@@ -2149,6 +2389,7 @@ namespace WFAAutoScanData
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            _historyFileLock?.Dispose(); // 👉 Giải phóng khóa file
             _alertBlinkTimer.Stop();
             _alertBlinkTimer.Dispose();
             _timeoutTimer.Stop();
