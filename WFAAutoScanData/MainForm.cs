@@ -78,7 +78,7 @@ namespace WFAAutoScanData
         private readonly List<HistoryItem> _allHistory = new List<HistoryItem>();
 
         // Cấu hình thứ tự A001 -> Z999 & Giới hạn nợ tem
-        private const int MaxCurrentDebtCount = 10;
+        private const int MaxCurrentDebtCount = 50;
         private const int MaxDailyTotalDebtCount = 500;
         private string _expectedCode = "A001";
         private int _dailyDebtCount = 0;
@@ -303,8 +303,8 @@ namespace WFAAutoScanData
             btnResume.Enabled = false;
             ApplyStartButtonState();
             SetRunningStatus(comOpened
-                ? $"ĐANG CHẠY ({comPort}) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10"
-                : $"ĐANG CHẠY (chưa mở COM) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10");
+                ? $"ĐANG CHẠY ({comPort}) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/{MaxCurrentDebtCount}"
+                : $"ĐANG CHẠY (chưa mở COM) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/{MaxCurrentDebtCount}");
             ResetTimer();
             txtManualTest.Clear();
             txtManualTest.Focus();
@@ -401,6 +401,7 @@ namespace WFAAutoScanData
                 return;
             }
 
+            // 6. KIỂM TRA THỨ TỰ TUẦN TỰ & NỢ TEM
             int distance = BarcodeHelper.GetSequenceDistance(_expectedCode, codeKey);
             if (distance < 0)
             {
@@ -416,14 +417,23 @@ namespace WFAAutoScanData
                 if (_pendingDebts.Count + newDebtCount > MaxCurrentDebtCount)
                 {
                     _timeoutTimer.Stop();
-                    AddRow(now, trimmedCode, $"Vượt Nợ ({_pendingDebts.Count + newDebtCount}/10)");
+                    AddRow(now, trimmedCode, $"Vượt Nợ ({_pendingDebts.Count + newDebtCount}/{MaxCurrentDebtCount})");
+
+                    // 👉 TIẾN MÃ CHỜ LÊN TIẾP THEO để tránh bị kẹt mã chờ gây ra chuỗi nợ ảo cho các tem sau
+                    _expectedCode = BarcodeHelper.GetNextSequenceCode(codeKey);
+
                     StopWithError($"DỪNG — Nợ quá {MaxCurrentDebtCount} tem! (Đang nợ {_pendingDebts.Count}, nhảy cóc thêm {newDebtCount} tem)");
                     return;
                 }
+
                 if (_dailyDebtCount + newDebtCount > MaxDailyTotalDebtCount)
                 {
                     _timeoutTimer.Stop();
-                    AddRow(now, trimmedCode, "Vượt Nợ Ngày (>500)");
+                    AddRow(now, trimmedCode, $"Vượt Nợ Ngày (>{MaxDailyTotalDebtCount})");
+
+                    // 👉 TIẾN MÃ CHỜ LÊN TIẾP THEO
+                    _expectedCode = BarcodeHelper.GetNextSequenceCode(codeKey);
+
                     StopWithError($"DỪNG — Tổng số tem nợ trong ngày vượt quá {MaxDailyTotalDebtCount} tem!");
                     return;
                 }
@@ -468,7 +478,7 @@ namespace WFAAutoScanData
             _expectedCode = BarcodeHelper.GetNextSequenceCode(codeKey);
             if (dgvScanned.Rows.Count > 0)
                 dgvScanned.FirstDisplayedScrollingRowIndex = dgvScanned.Rows.Count - 1;
-            SetRunningStatus($"Đã quét #{_stt}: {codeKey} (OK) | Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10 (Tổng nợ ngày: {_dailyDebtCount}/500)");
+            SetRunningStatus($"Đã quét #{_stt}: {codeKey} (OK) | Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/{MaxCurrentDebtCount} (Tổng nợ ngày: {_dailyDebtCount}/{MaxDailyTotalDebtCount})");
             ResetTimer();
         }
         /// <summary>
@@ -581,8 +591,8 @@ namespace WFAAutoScanData
             if (!HasPhysicalPrinter(targetPrinter))
             {
                 SetRunningStatus(comOpened
-                    ? $"ĐÃ TIẾP TỤC ({comPort}) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10"
-                    : $"ĐÃ TIẾP TỤC (chưa mở COM) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10");
+                    ? $"ĐÃ TIẾP TỤC ({comPort}) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/{MaxCurrentDebtCount}"
+                    : $"ĐÃ TIẾP TỤC (chưa mở COM) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/{MaxCurrentDebtCount}");
                 return;
             }
             SetRunningStatus($"ĐÃ TIẾP TỤC — Đang mở lại Spooler [{targetPrinter}]...");
@@ -595,7 +605,7 @@ namespace WFAAutoScanData
                     {
                         if (_isStoppedByError) return;
                         SetRunningStatus(resumed
-                            ? $"ĐÃ TIẾP TỤC ({comPort}) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10"
+                            ? $"ĐÃ TIẾP TỤC ({comPort}) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/{MaxCurrentDebtCount}"
                             : $"ĐÃ TIẾP TỤC ({comPort}) — Không mở được Spooler [{targetPrinter}].");
                     }));
                 });
@@ -807,13 +817,21 @@ namespace WFAAutoScanData
                 };
                 _rows.Add(rowItem);
 
+                // 👉 CHỈ GHI NHẬN NỢ CHO NGÀY HÔM NAY VÀ PHẢI CÙNG NHÓM CHỮ CÁI ĐƠN HIỆN TẠI
                 string key = BarcodeHelper.ExtractCodeKey(item.Code);
                 if (!string.IsNullOrEmpty(key))
                 {
                     if (string.Equals(item.Status, "no_tem", StringComparison.OrdinalIgnoreCase))
                     {
-                        _pendingDebts[key] = rowItem;
-                        _dailyDebtCount++;
+                        // Kiểm tra xem chữ cái đầu của tem nợ có trùng với chữ cái đầu của đơn hiện hành không
+                        string debtLetter = key.Substring(0, 1).ToUpperInvariant();
+                        string currentLetter = string.IsNullOrEmpty(_expectedCode) ? "" : _expectedCode.Substring(0, 1).ToUpperInvariant();
+
+                        if (string.Equals(debtLetter, currentLetter, StringComparison.Ordinal))
+                        {
+                            _pendingDebts[key] = rowItem;
+                            _dailyDebtCount++;
+                        }
                     }
                     else if (string.Equals(item.Status, "ok", StringComparison.OrdinalIgnoreCase) ||
                              string.Equals(item.Status, "TraNo_OK", StringComparison.OrdinalIgnoreCase))
@@ -828,6 +846,7 @@ namespace WFAAutoScanData
                         };
                     }
                 }
+
             }
 
             if (_rows.Count > 0)
@@ -1660,7 +1679,7 @@ namespace WFAAutoScanData
             try
             {
                 _comScanner.Start(newPort, DefaultScannerBaudRate);
-                SetRunningStatus($"ĐANG CHẠY ({newPort}) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/10");
+                SetRunningStatus($"ĐANG CHẠY ({newPort}) — Chờ mã: {_expectedCode} | Nợ: {_pendingDebts.Count}/{MaxCurrentDebtCount}");
             }
             catch (Exception ex)
             {

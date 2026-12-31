@@ -215,7 +215,7 @@ namespace WFAAutoScanData
             // 
             this.label1.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
             this.label1.ForeColor = System.Drawing.Color.Red;
-            this.label1.Location = new System.Drawing.Point(794, 514);
+            this.label1.Location = new System.Drawing.Point(684, 131);
             this.label1.Name = "label1";
             this.label1.Size = new System.Drawing.Size(237, 22);
             this.label1.TabIndex = 15;
@@ -227,7 +227,7 @@ namespace WFAAutoScanData
             this._lblLicenseExpire.AutoSize = true;
             this._lblLicenseExpire.Cursor = System.Windows.Forms.Cursors.Hand;
             this._lblLicenseExpire.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
-            this._lblLicenseExpire.Location = new System.Drawing.Point(1037, 519);
+            this._lblLicenseExpire.Location = new System.Drawing.Point(927, 136);
             this._lblLicenseExpire.Name = "_lblLicenseExpire";
             this._lblLicenseExpire.Size = new System.Drawing.Size(173, 15);
             this._lblLicenseExpire.TabIndex = 18;
@@ -351,6 +351,8 @@ namespace WFAAutoScanData
             this.btnExportDebtByDate.BorderRadius = 5;
             this.btnExportDebtByDate.BorderSize = 0;
             this.btnExportDebtByDate.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.btnExportDebtByDate.DisabledBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(203)))), ((int)(((byte)(213)))), ((int)(((byte)(225)))));
+            this.btnExportDebtByDate.DisabledForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(100)))), ((int)(((byte)(116)))), ((int)(((byte)(139)))));
             this.btnExportDebtByDate.FlatAppearance.BorderSize = 0;
             this.btnExportDebtByDate.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnExportDebtByDate.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
@@ -372,6 +374,8 @@ namespace WFAAutoScanData
             this.btnSaveStartCode.BorderRadius = 5;
             this.btnSaveStartCode.BorderSize = 0;
             this.btnSaveStartCode.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.btnSaveStartCode.DisabledBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(203)))), ((int)(((byte)(213)))), ((int)(((byte)(225)))));
+            this.btnSaveStartCode.DisabledForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(100)))), ((int)(((byte)(116)))), ((int)(((byte)(139)))));
             this.btnSaveStartCode.FlatAppearance.BorderSize = 0;
             this.btnSaveStartCode.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnSaveStartCode.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
@@ -393,6 +397,8 @@ namespace WFAAutoScanData
             this.btnStop.BorderRadius = 5;
             this.btnStop.BorderSize = 0;
             this.btnStop.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.btnStop.DisabledBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(203)))), ((int)(((byte)(213)))), ((int)(((byte)(225)))));
+            this.btnStop.DisabledForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(100)))), ((int)(((byte)(116)))), ((int)(((byte)(139)))));
             this.btnStop.FlatAppearance.BorderSize = 0;
             this.btnStop.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnStop.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
@@ -414,6 +420,8 @@ namespace WFAAutoScanData
             this.btnExportExcelHistory.BorderRadius = 5;
             this.btnExportExcelHistory.BorderSize = 0;
             this.btnExportExcelHistory.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.btnExportExcelHistory.DisabledBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(203)))), ((int)(((byte)(213)))), ((int)(((byte)(225)))));
+            this.btnExportExcelHistory.DisabledForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(100)))), ((int)(((byte)(116)))), ((int)(((byte)(139)))));
             this.btnExportExcelHistory.FlatAppearance.BorderSize = 0;
             this.btnExportExcelHistory.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnExportExcelHistory.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
@@ -435,6 +443,8 @@ namespace WFAAutoScanData
             this.btnExportDebt.BorderRadius = 5;
             this.btnExportDebt.BorderSize = 0;
             this.btnExportDebt.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.btnExportDebt.DisabledBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(203)))), ((int)(((byte)(213)))), ((int)(((byte)(225)))));
+            this.btnExportDebt.DisabledForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(100)))), ((int)(((byte)(116)))), ((int)(((byte)(139)))));
             this.btnExportDebt.FlatAppearance.BorderSize = 0;
             this.btnExportDebt.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnExportDebt.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
@@ -456,6 +466,8 @@ namespace WFAAutoScanData
             this.btnClearList.BorderRadius = 5;
             this.btnClearList.BorderSize = 0;
             this.btnClearList.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.btnClearList.DisabledBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(203)))), ((int)(((byte)(213)))), ((int)(((byte)(225)))));
+            this.btnClearList.DisabledForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(100)))), ((int)(((byte)(116)))), ((int)(((byte)(139)))));
             this.btnClearList.FlatAppearance.BorderSize = 0;
             this.btnClearList.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnClearList.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
@@ -477,6 +489,8 @@ namespace WFAAutoScanData
             this.btnExportExcel.BorderRadius = 5;
             this.btnExportExcel.BorderSize = 0;
             this.btnExportExcel.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.btnExportExcel.DisabledBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(203)))), ((int)(((byte)(213)))), ((int)(((byte)(225)))));
+            this.btnExportExcel.DisabledForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(100)))), ((int)(((byte)(116)))), ((int)(((byte)(139)))));
             this.btnExportExcel.FlatAppearance.BorderSize = 0;
             this.btnExportExcel.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnExportExcel.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
@@ -498,6 +512,8 @@ namespace WFAAutoScanData
             this.btnResume.BorderRadius = 5;
             this.btnResume.BorderSize = 0;
             this.btnResume.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.btnResume.DisabledBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(203)))), ((int)(((byte)(213)))), ((int)(((byte)(225)))));
+            this.btnResume.DisabledForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(100)))), ((int)(((byte)(116)))), ((int)(((byte)(139)))));
             this.btnResume.FlatAppearance.BorderSize = 0;
             this.btnResume.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnResume.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
@@ -519,6 +535,8 @@ namespace WFAAutoScanData
             this.btnStart.BorderRadius = 5;
             this.btnStart.BorderSize = 0;
             this.btnStart.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.btnStart.DisabledBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(203)))), ((int)(((byte)(213)))), ((int)(((byte)(225)))));
+            this.btnStart.DisabledForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(100)))), ((int)(((byte)(116)))), ((int)(((byte)(139)))));
             this.btnStart.FlatAppearance.BorderSize = 0;
             this.btnStart.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnStart.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
